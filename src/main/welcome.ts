@@ -14,6 +14,9 @@ export interface StoreLinks {
 }
 
 export function welcomePage(o: { version: string; chromePath: string; firefoxPath: string; stores: StoreLinks }): string {
+  // the setup page runs in a browser on this same computer: show its shortcut key (⌘ on macOS)
+  const mod = process.platform === "darwin" ? "⌘" : "Ctrl";
+  const plus = process.platform === "darwin" ? "" : "+";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -84,8 +87,8 @@ export function welcomePage(o: { version: string; chromePath: string; firefoxPat
       <ol class="steps">
         <li><div>
           <b>Open the extensions page</b>
-          <p>Click <b>Copy address</b>, then press <kbd>Ctrl</kbd> <kbd>T</kbd> &nbsp;<kbd>Ctrl</kbd> <kbd>V</kbd> &nbsp;<kbd>Enter</kbd> — a new tab, paste, go. (Browsers don't let other programs open this page, so this one step is yours.)</p>
-          <div class="row" style="margin-top:10px"><button class="primary big-btn" data-copy="#ext-url" data-done="Copied — now Ctrl+T, Ctrl+V, Enter">Copy address</button><code class="addr" id="ext-url">chrome://extensions</code></div>
+          <p>Click <b>Copy address</b>, then press <kbd>${mod}</kbd> <kbd>T</kbd> &nbsp;<kbd>${mod}</kbd> <kbd>V</kbd> &nbsp;<kbd>Enter</kbd> — a new tab, paste, go. (Browsers don't let other programs open this page, so this one step is yours.)</p>
+          <div class="row" style="margin-top:10px"><button class="primary big-btn" data-copy="#ext-url" data-done="Copied — now ${mod}${plus}T, ${mod}${plus}V, Enter">Copy address</button><code class="addr" id="ext-url">chrome://extensions</code></div>
         </div></li>
         <li><div><b>Switch on Developer mode</b> <span class="mock">Developer mode <i class="sw"></i></span><p id="dev-where">It's in the left sidebar.</p></div></li>
         <li><div>
@@ -105,8 +108,8 @@ export function welcomePage(o: { version: string; chromePath: string; firefoxPat
       <ol class="steps">
         <li><div>
           <b>Open Firefox's add-on debugging page</b>
-          <p>Click <b>Copy address</b>, then press <kbd>Ctrl</kbd> <kbd>T</kbd> &nbsp;<kbd>Ctrl</kbd> <kbd>V</kbd> &nbsp;<kbd>Enter</kbd>.</p>
-          <div class="row" style="margin-top:10px"><button class="primary big-btn" data-copy="#ff-url" data-done="Copied — now Ctrl+T, Ctrl+V, Enter">Copy address</button><code class="addr" id="ff-url">about:debugging#/runtime/this-firefox</code></div>
+          <p>Click <b>Copy address</b>, then press <kbd>${mod}</kbd> <kbd>T</kbd> &nbsp;<kbd>${mod}</kbd> <kbd>V</kbd> &nbsp;<kbd>Enter</kbd>.</p>
+          <div class="row" style="margin-top:10px"><button class="primary big-btn" data-copy="#ff-url" data-done="Copied — now ${mod}${plus}T, ${mod}${plus}V, Enter">Copy address</button><code class="addr" id="ff-url">about:debugging#/runtime/this-firefox</code></div>
         </div></li>
         <li><div><b>Click “Load Temporary Add-on…” and pick manifest.json</b><p>Show file opens the folder with it selected; its path is copied too, to paste into the file window.</p>
           <div class="row" style="margin-top:10px"><button data-act="folder">Show file</button></div>
@@ -165,12 +168,12 @@ export function welcomePage(o: { version: string; chromePath: string; firefoxPat
       const ok = document.execCommand && document.execCommand("copy");
       ta.remove();
       if (ok) return done();
-      // last resort: select it so one Ctrl+C does it
+      // last resort: select it so one copy shortcut does it
       const r = document.createRange();
       r.selectNodeContents(el);
       getSelection().removeAllRanges();
       getSelection().addRange(r);
-      toast("Press Ctrl+C to copy, then Ctrl+T, Ctrl+V, Enter");
+      toast("Press ${mod}${plus}C to copy, then ${mod}${plus}T, ${mod}${plus}V, Enter");
     }),
   );
   document.querySelectorAll("[data-act]").forEach((b) =>

@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import type { AppState } from "../../shared/types";
 import { speed } from "../lib/format";
 import { Icon } from "./Icon";
+import { shortcut } from "../keys";
 
 export function Logo({ size = 18 }: { size?: number }) {
   return (
@@ -39,7 +40,7 @@ export function Titlebar({
               <Icon name="x" size={12} />
             </button>
           ) : (
-            <kbd>Ctrl+F</kbd>
+            <kbd>{shortcut("F")}</kbd>
           )}
         </label>
       </div>

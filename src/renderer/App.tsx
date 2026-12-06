@@ -11,6 +11,7 @@ import { Titlebar } from "./components/Titlebar";
 import { ClipboardToast, ShutdownBanner, Toasts, UpdateBanner, useToasts } from "./components/Overlays";
 import { Icon } from "./components/Icon";
 import { isActive } from "./lib/format";
+import { modKey } from "./keys";
 
 const api = window.lanes;
 
@@ -92,19 +93,19 @@ export function App() {
     const onKey = async (e: KeyboardEvent) => {
       const inField = (e.target as HTMLElement)?.closest("input, textarea, select");
       const k = e.key.toLowerCase();
-      if (e.ctrlKey && k === "n") {
+      if (modKey(e) && k === "n") {
         e.preventDefault();
         openAdd();
-      } else if (e.ctrlKey && k === "f") {
+      } else if (modKey(e) && k === "f") {
         e.preventDefault();
         setPage("downloads");
         searchRef.current?.focus();
       } else if (inField || addReq) {
         return;
-      } else if (e.ctrlKey && k === "v") {
+      } else if (modKey(e) && k === "v") {
         const urls = linksIn(await navigator.clipboard.readText().catch(() => ""));
         if (urls.length) openAdd({ urls });
-      } else if (e.ctrlKey && k === "a" && page === "downloads") {
+      } else if (modKey(e) && k === "a" && page === "downloads") {
         e.preventDefault();
         setSelected(visible.map((j) => j.id));
       } else if (e.key === "Delete" && selected.length) {

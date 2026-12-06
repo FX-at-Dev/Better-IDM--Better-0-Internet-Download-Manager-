@@ -5,6 +5,7 @@ import { bytes, duration } from "../lib/format";
 import { FileIcon } from "./DownloadList";
 import { Icon } from "./Icon";
 import { Btn, Select, Toggle } from "./ui";
+import { modKey } from "../keys";
 
 const api = window.lanes;
 
@@ -190,7 +191,7 @@ export function AddDialog({
                 if (e.key === "Enter" && !e.shiftKey && !text.includes("\n")) {
                   e.preventDefault();
                   submit();
-                } else if (e.key === "Enter" && e.ctrlKey) {
+                } else if (e.key === "Enter" && modKey(e)) {
                   e.preventDefault();
                   submit();
                 }

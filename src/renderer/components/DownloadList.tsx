@@ -6,6 +6,7 @@ import { CATEGORY_ICON, Icon } from "./Icon";
 import { Btn, Select } from "./ui";
 import type { Filter } from "./Sidebar";
 import { ExtensionBanner } from "./Overlays";
+import { shortcut } from "../keys";
 
 const api = window.lanes;
 
@@ -446,7 +447,7 @@ function Empty({ filter, searching, onAdd }: { filter: Filter; searching: boolea
             New download
           </Btn>
           <span className="hint">
-            or press <kbd>Ctrl+V</kbd> with a link copied
+            or press <kbd>{shortcut("V")}</kbd> with a link copied
           </span>
         </div>
       )}
