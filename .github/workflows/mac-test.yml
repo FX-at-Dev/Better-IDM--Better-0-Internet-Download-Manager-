@@ -1,0 +1,205 @@
+# Installs a published Mac release on GitHub's Mac machines and checks the Mac fixes in it:
+# it starts, downloads yt-dlp + ffmpeg by itself and can run them, downloads files, opens Finder on
+# the extension folder, takes ⌘ shortcuts, and quits cleanly (no "Tray is destroyed" error).
+# Run it from the Actions tab (Run workflow) or by pushing the mac-test branch.
+name: Mac test
+
+on:
+  push:
+    branches: [mac-test]
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: Versions to test (JSON list; "latest" = newest release)
+        default: '["latest"]'
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: ${{ matrix.version }} on ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(github.event.inputs.versions || '["latest"]') }}
+        arch: [arm64, x64]
+        include:
+          - { arch: arm64, os: macos-latest }
+          - { arch: x64, os: macos-15-intel }
+    env:
+      VERSION_IN: ${{ matrix.version }}
+      ARCH: ${{ matrix.arch }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Install from the .dmg, like a user would
+        run: |
+          set -e
+          T="$RUNNER_TEMP"
+          echo "T=$T" >> "$GITHUB_ENV"
+          V="$VERSION_IN"
+          if [ "$V" = latest ]; then V=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName); V="${V#v}"; fi
+          echo "V=$V" >> "$GITHUB_ENV"
+          echo "Testing Lanes $V"
+          gh release download "v$V" -R "$GITHUB_REPOSITORY" -p "Lanes-$V-mac-$ARCH.dmg" -D "$T"
+          hdiutil attach -nobrowse -quiet -mountpoint "$T/mnt" "$T/Lanes-$V-mac-$ARCH.dmg"
+          mkdir -p "$T/Applications"
+          cp -R "$T/mnt/Lanes.app" "$T/Applications/"
+          hdiutil detach -quiet "$T/mnt"
+          file "$T/Applications/Lanes.app/Contents/MacOS/Lanes"
+          codesign -dv "$T/Applications/Lanes.app" 2>&1 | head -5 || true
+          # a fresh profile with no ffmpeg/yt-dlp on PATH, no updating to a newer version mid-test
+          mkdir -p "$T/home" "$T/dl" "$T/shots"
+          cat > "$T/home/settings.json" <<EOF
+          {"downloadDir":"$T/dl","welcomeShown":true,"downloadDialog":false,"clipboardWatch":false,"autoUpdate":false,"autoStart":false}
+          EOF
+          for b in ffmpeg yt-dlp; do command -v $b && echo "note: $b is on PATH" || true; done
+
+      - name: Start Lanes
+        run: |
+          # hide any Homebrew ffmpeg / yt-dlp so Lanes has to fetch its own
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          LANES_HOME="$T/home" "$T/Applications/Lanes.app/Contents/MacOS/Lanes" > "$T/lanes.log" 2>&1 &
+          echo $! > "$T/pid"
+          for i in $(seq 1 60); do
+            curl -s http://127.0.0.1:6812/api/ping && { echo; echo "up after ${i}s"; exit 0; }
+            sleep 1
+          done
+          echo "::error::Lanes did not answer on port 6812"; cat "$T/lanes.log"; exit 1
+
+      - name: Screenshot of the window
+        if: always()
+        run: sleep 3; screencapture -x "$T/shots/1-window.png" || true
+
+      - name: ⌘ shortcuts (⌘N, ⌘F) and ⌘ on the setup page
+        id: keys
+        continue-on-error: true
+        run: |
+          osa() { perl -e 'alarm shift; exec @ARGV' 15 osascript "$@"; }
+          osa -e 'tell application id "app.prism.downloadmanager" to activate' || true
+          sleep 1
+          osa -e 'tell application "System Events" to keystroke "n" using command down' || echo "::warning::could not send ⌘N"
+          sleep 2
+          screencapture -x "$T/shots/k1-cmd-n.png" || true
+          osa -e 'tell application "System Events" to key code 53' || true
+          sleep 1
+          osa -e 'tell application "System Events" to keystroke "f" using command down' || echo "::warning::could not send ⌘F"
+          sleep 1
+          osa -e 'tell application "System Events" to keystroke "zoo"' || true
+          sleep 1
+          screencapture -x "$T/shots/k2-cmd-f.png" || true
+          osa -e 'tell application "System Events" to key code 53' || true
+          page=$(curl -s http://127.0.0.1:6812/welcome)
+          echo "setup page shows: $(echo "$page" | grep -o '⌘[TVC]' | sort -u | xargs)"
+          if echo "$page" | grep -q 'Ctrl'; then echo "::error::the setup page still says Ctrl"; exit 1; fi
+          echo "$page" | grep -q '⌘T'
+
+      - name: yt-dlp and ffmpeg install themselves and run
+        id: tools
+        continue-on-error: true
+        run: |
+          d="$T/home/tools"
+          for i in $(seq 1 120); do
+            [ -x "$d/yt-dlp" ] && [ -x "$d/ffmpeg" ] && break
+            sleep 2
+          done
+          ls -la "$d" || true
+          ok=1
+          "$d/yt-dlp" --version || { echo "::error::yt-dlp missing or won't run"; ok=0; }
+          "$d/ffmpeg" -hide_banner -version | head -1 || { echo "::error::ffmpeg missing or won't run"; ok=0; }
+          xattr -l "$d/ffmpeg" "$d/yt-dlp" 2>/dev/null || true
+          [ $ok = 1 ]
+
+      - name: Download a file
+        id: file
+        continue-on-error: true
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$V/latest-mac.yml"
+          curl -s -X POST http://127.0.0.1:6812/api/add -H 'Content-Type: application/json' -d "{\"url\":\"$url\"}"; echo
+          for i in $(seq 1 60); do
+            f=$(find "$T/dl" -name 'latest-mac*.yml' -size +0 | head -1)
+            [ -n "$f" ] && { echo "saved: $f"; exit 0; }
+            sleep 1
+          done
+          echo "::error::the file was not downloaded"; find "$T/dl"; exit 1
+
+      - name: Download a video (yt-dlp + ffmpeg merge)
+        id: video
+        continue-on-error: true
+        run: |
+          curl -s -X POST http://127.0.0.1:6812/api/add -H 'Content-Type: application/json' \
+            -d '{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw","media":true,"quality":"best"}'; echo
+          for i in $(seq 1 150); do
+            f=$(find "$T/dl" \( -name '*.mp4' -o -name '*.mkv' -o -name '*.webm' \) -size +100k | head -1)
+            [ -n "$f" ] && { echo "saved: $f"; "$T/home/tools/ffmpeg" -hide_banner -i "$f" 2>&1 | grep -E "Stream" || true; exit 0; }
+            sleep 2
+          done
+          echo "::warning::no video file (YouTube often blocks GitHub's machines)"; find "$T/dl"
+          grep -o '"error":"[^"]*"' "$T/home/jobs.json" 2>/dev/null || true
+          exit 1
+
+      - name: Extension folder opens in Finder
+        id: finder
+        continue-on-error: true
+        run: |
+          curl -s -X POST http://127.0.0.1:6812/welcome/open -H 'Origin: http://127.0.0.1:6812' \
+            -H 'Content-Type: application/json' -d '{"action":"folder","browser":"chrome"}'; echo
+          sleep 4
+          screencapture -x "$T/shots/2-finder.png" || true
+          front=$(perl -e 'alarm shift; exec @ARGV' 15 osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>&1 || true)
+          echo "frontmost app: $front"
+          win=$(perl -e 'alarm shift; exec @ARGV' 15 osascript -e 'tell application "Finder" to get name of front Finder window' 2>&1 || true)
+          echo "Finder front window: $win"
+          [ "$front" = Finder ] && exit 0
+          case "$win" in ""|*rror*) ;; *) exit 0;; esac
+          echo "::error::Finder did not come up"; exit 1
+
+      - name: Quit cleanly
+        id: quit
+        continue-on-error: true
+        run: |
+          pid=$(cat "$T/pid")
+          # leave the tray's 3 s refresh timer a chance to fire during shutdown, as when a user quits
+          sleep 5
+          perl -e 'alarm shift; exec @ARGV' 20 osascript -e 'tell application id "app.prism.downloadmanager" to quit' || kill -TERM $pid
+          for i in $(seq 1 30); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          screencapture -x "$T/shots/3-after-quit.png" || true
+          bad=0
+          if kill -0 $pid 2>/dev/null; then echo "::error::Lanes still running 30 s after Quit (error dialog?)"; bad=1; kill -9 $pid; fi
+          if grep -iE "uncaught|Tray is destroyed|TypeError|A JavaScript error" "$T/lanes.log"; then echo "::error::error in the log"; bad=1; fi
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i lanes && { echo "::error::crash report"; bad=1; }
+          [ $bad = 0 ]
+
+      - name: Results
+        if: always()
+        run: |
+          r() { case "$1" in success) echo "✅";; failure) echo "❌";; *) echo "—";; esac; }
+          {
+            echo "### Lanes $V, macOS $ARCH ($(sw_vers -productVersion))"
+            echo "| Check | Result |"
+            echo "|---|---|"
+            echo "| Setup page shows ⌘ (⌘N / ⌘F: see screenshots) | $(r '${{ steps.keys.outcome }}') |"
+            echo "| yt-dlp + ffmpeg install themselves and run | $(r '${{ steps.tools.outcome }}') |"
+            echo "| Download a file | $(r '${{ steps.file.outcome }}') |"
+            echo "| Download a YouTube video (merge with ffmpeg) | $(r '${{ steps.video.outcome }}') |"
+            echo "| Extension folder opens in Finder | $(r '${{ steps.finder.outcome }}') |"
+            echo "| Quits without an error | $(r '${{ steps.quit.outcome }}') |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "----- lanes.log -----"; cat "$T/lanes.log" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-${{ matrix.version }}-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/lanes.log
+            ${{ runner.temp }}/home/jobs.json
+
+      - name: Fail if a fix doesn't hold (1.1.7 on)
+        if: matrix.version != '1.1.6'
+        run: |
+          for o in "${{ steps.keys.outcome }}" "${{ steps.tools.outcome }}" "${{ steps.file.outcome }}" "${{ steps.finder.outcome }}" "${{ steps.quit.outcome }}"; do
+            [ "$o" = success ] || exit 1
+          done
