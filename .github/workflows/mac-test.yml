@@ -139,6 +139,57 @@ jobs:
           grep -o '"error":"[^"]*"' "$T/home/jobs.json" 2>/dev/null || true
           exit 1
 
+      - name: Videos from other sites (ffmpeg joins video + audio)
+        id: sites
+        continue-on-error: true
+        run: |
+          # Vimeo and TED send video and audio separately, so ffmpeg has to join them; PeerTube is one file;
+          # the Akamai DASH test stream is a bare manifest with separate tracks
+          sites="Vimeo|https://player.vimeo.com/video/76979871|merge
+          TED|https://www.ted.com/talks/ken_robinson_do_schools_kill_creativity|merge
+          PeerTube|https://framatube.org/w/9c9de5e8-0a1e-484a-b099-e80766180a6d|single
+          DASH stream|https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd|merge"
+          : > "$T/sites.txt"
+          while IFS='|' read -r name url want; do
+            name=$(echo "$name" | xargs)
+            id=$(curl -s -X POST http://127.0.0.1:6812/api/add -H 'Content-Type: application/json' \
+              -d "{\"url\":\"$url\",\"media\":true,\"quality\":\"360\"}" | jq -r '.added[0] // empty')
+            echo "$name|$id|$want" >> "$T/sites.txt"
+          done <<< "$sites"
+          cat "$T/sites.txt"
+          job() { jq -r --arg id "$1" ".[] | select(.id==\$id) | $2" "$T/home/jobs.json" 2>/dev/null || true; }
+          # wait until every job has finished or failed (12 min at most)
+          for i in $(seq 1 144); do
+            left=0
+            while IFS='|' read -r name id want; do
+              case "$(job "$id" .status)" in completed|failed) ;; *) left=$((left+1));; esac
+            done < "$T/sites.txt"
+            [ $left = 0 ] && break
+            sleep 5
+          done
+          merged=0
+          {
+            echo "| Site | Result | Streams in the file | Size |"
+            echo "|---|---|---|---|"
+          } > "$T/sites.md"
+          while IFS='|' read -r name id want; do
+            st=$(job "$id" .status); p=$(job "$id" .path); err=$(job "$id" '.error // ""' | head -c 160)
+            streams=""; size=""
+            if [ "$st" = completed ] && [ -f "$p" ]; then
+              streams=$("$T/home/tools/ffmpeg" -hide_banner -i "$p" 2>&1 | grep -oE "Stream #.*(Video|Audio)" | grep -oE "Video|Audio" | sort -u | xargs)
+              size=$(du -h "$p" | cut -f1)
+              echo "$name: $p"; "$T/home/tools/ffmpeg" -hide_banner -i "$p" 2>&1 | grep -E "Duration|Stream" || true
+            fi
+            if [ "$st" = completed ] && [ "$streams" = "Audio Video" ]; then
+              res="✅ $([ "$want" = merge ] && echo "joined by ffmpeg" || echo "downloaded")"
+              [ "$want" = merge ] && merged=$((merged+1))
+            elif [ "$st" = completed ]; then res="⚠️ finished, but streams: ${streams:-none}"
+            else res="❌ ${st:-not added} ${err}"; fi
+            echo "| $name | $res | ${streams:-—} | ${size:-—} |" >> "$T/sites.md"
+          done < "$T/sites.txt"
+          cat "$T/sites.md"
+          [ $merged -gt 0 ]
+
       - name: Extension folder opens in Finder
         id: finder
         continue-on-error: true
@@ -183,9 +234,11 @@ jobs:
             echo "| yt-dlp + ffmpeg install themselves and run | $(r '${{ steps.tools.outcome }}') |"
             echo "| Download a file | $(r '${{ steps.file.outcome }}') |"
             echo "| Download a YouTube video (merge with ffmpeg) | $(r '${{ steps.video.outcome }}') |"
+            echo "| Videos from other sites, joined by ffmpeg (table below) | $(r '${{ steps.sites.outcome }}') |"
             echo "| Extension folder opens in Finder | $(r '${{ steps.finder.outcome }}') |"
             echo "| Quits without an error | $(r '${{ steps.quit.outcome }}') |"
           } >> "$GITHUB_STEP_SUMMARY"
+          [ -f "$T/sites.md" ] && { echo; echo "#### Videos from other sites"; cat "$T/sites.md"; } >> "$GITHUB_STEP_SUMMARY"
           echo "----- lanes.log -----"; cat "$T/lanes.log" || true
 
       - uses: actions/upload-artifact@v4
