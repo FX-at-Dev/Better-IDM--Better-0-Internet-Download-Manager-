@@ -43,6 +43,7 @@ const api: LanesApi = {
   openExtensionFolder: (b) => ipcRenderer.invoke("openExtensionFolder", b),
   openSetupPage: () => ipcRenderer.invoke("openSetupPage"),
   checkForUpdates: () => ipcRenderer.invoke("update", "check"),
+  downloadInBrowser: (url, referer) => ipcRenderer.invoke("downloadInBrowser", url, referer),
   downloadUpdate: () => ipcRenderer.invoke("update", "download"),
   installUpdate: () => ipcRenderer.invoke("update", "install"),
   cancelShutdown: () => ipcRenderer.invoke("cancelShutdown"),

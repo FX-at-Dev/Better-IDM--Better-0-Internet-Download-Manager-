@@ -2,11 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { HttpError, probe, request, type ProbeResult } from "./http.js";
-import { NoNetworkError, SegmentedDownload, summarizeSegments, type Segment } from "./segmented.js";
+import { NoNetworkError, RangesIgnoredError, SegmentedDownload, summarizeSegments, type Segment } from "./segmented.js";
 import { SpeedMeter, TokenBucket } from "./throttle.js";
 import { categoryOf, hostMatches, isMediaSite, pickFilename, sanitize, uniquePath } from "./naming.js";
 import { algoForDigest, hashFile, normalizeDigest } from "./checksum.js";
-import { downloadNative, formatSelector, mergeParts, resolveMedia, StreamOnlyError, toMp3 } from "./media.js";
+import { DirectFileError, downloadNative, formatSelector, mergeParts, resolveMedia, StreamOnlyError, toMp3 } from "./media.js";
 import { addTorrent, type TorrentHandle } from "./torrent.js";
 import { readJson, writeJsonAtomic, type SettingsStore } from "./store.js";
 import type { Network, NetworkManager } from "./networks.js";
@@ -56,6 +56,8 @@ export interface JobRecord {
   size: number;
   downloaded: number;
   ranges: boolean;
+  /** the server sent whole files when asked for byte ranges: always use one plain connection */
+  noRanges?: boolean;
   probed: boolean;
   etag?: string;
   lastModified?: string;
@@ -129,7 +131,8 @@ export class Manager {
   // ---------------------------------------------------------------- persistence
 
   load(): void {
-    const saved = readJson<JobRecord[]>(this.jobsFile) ?? [];
+    const raw = readJson<unknown>(this.jobsFile);
+    const saved = (Array.isArray(raw) ? raw : []) as JobRecord[]; // a damaged list must not stop Lanes starting
     for (const j of saved) {
       if (!j?.id) continue;
       if (RUNNING.includes(j.status) || j.status === "verifying") {
@@ -450,7 +453,7 @@ export class Manager {
     }
     if (!job.probed) {
       job.size = p.size;
-      job.ranges = p.ranges;
+      job.ranges = p.ranges && !job.noRanges;
       job.etag = p.etag;
       job.lastModified = p.lastModified;
       job.filename = pickFilename({
@@ -485,7 +488,19 @@ export class Manager {
     });
     rt.seg = seg;
     job.downloaded = seg.downloaded;
-    await seg.run(signal);
+    try {
+      await seg.run(signal);
+    } catch (e) {
+      if (!(e instanceof RangesIgnoredError) || signal.aborted) throw e;
+      // It said "ranges are fine" and then sent the whole file: start over on one ordinary connection.
+      job.ranges = false;
+      job.noRanges = true;
+      job.segments = [];
+      job.downloaded = 0;
+      fs.rmSync(job.path + PART, { force: true });
+      this.touch();
+      return this.runHttp(job, rt);
+    }
     job.size = seg.size;
     job.downloaded = seg.downloaded;
     await this.finalize(job, job.path + PART);
@@ -534,6 +549,7 @@ export class Manager {
         media.stream = true;
         return this.runMediaNative(job, rt, selector);
       }
+      if (e instanceof DirectFileError) return this.asPlainFile(job, rt, e.url);
       throw e;
     }
     media.title = r.title;
@@ -573,7 +589,24 @@ export class Manager {
       const src = r.parts[i];
       const withSource = usable.filter((n) => src.sources[n.id]);
       const url = src.sources[withSource[0]?.id ?? ""] ?? Object.values(src.sources)[0];
-      const p = await this.probeAny(url, withSource.length ? withSource : usable, src.headers, signal);
+      // The site may refuse the direct links (YouTube does for some formats, and links are locked to
+      // one IP address, which some connections change between requests). yt-dlp can still fetch the
+      // video itself, so hand it over instead of failing.
+      const viaYtdlp = () => {
+        for (const x of media.parts) fs.rmSync(x.file, { force: true });
+        media.parts = [];
+        media.stream = true;
+        rt.seg = undefined;
+        return this.runMediaNative(job, rt, selector);
+      };
+      const refused = (e: unknown) => !signal.aborted && (e instanceof HttpError || e instanceof RangesIgnoredError);
+      let p: ProbeResult;
+      try {
+        p = await this.probeAny(url, withSource.length ? withSource : usable, src.headers, signal);
+      } catch (e) {
+        if (refused(e)) return viaYtdlp();
+        throw e;
+      }
       if (part.size !== p.size) part.segments = [];
       part.size = p.size;
       job.size = media.parts.every((x) => x.size > 0) ? sumSize() : -1;
@@ -591,7 +624,12 @@ export class Manager {
       });
       rt.seg = seg;
       job.downloaded = media.parts.reduce((a, x) => a + x.segments.reduce((b, s) => b + s.done, 0), 0);
-      await seg.run(signal);
+      try {
+        await seg.run(signal);
+      } catch (e) {
+        if (refused(e)) return viaYtdlp();
+        throw e;
+      }
       part.size = seg.size;
       part.done = true;
       this.touch();
@@ -617,6 +655,21 @@ export class Manager {
     } else {
       await this.finalize(job, media.parts[0].file);
     }
+  }
+
+  /** A "video" link that is really just a file (an .exe, a .zip …): download it as one. */
+  private asPlainFile(job: JobRecord, rt: Runtime, url: string): Promise<void> {
+    job.kind = "http";
+    job.url = url;
+    delete job.media;
+    // the "video" name and folder were guesses: take the file's real name and type
+    job.explicitName = false;
+    job.fixedCategory = false;
+    job.probed = false;
+    job.segments = [];
+    job.downloaded = 0;
+    this.touch();
+    return this.runHttp(job, rt);
   }
 
   /** ffmpeg, installing it on first use (merging video + audio, MP3). */

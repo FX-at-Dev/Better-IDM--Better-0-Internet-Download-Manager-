@@ -59,6 +59,31 @@ export class Tools {
     return process.versions.electron && !which("deno") && !which("node") ? { ELECTRON_RUN_AS_NODE: "1" } : {};
   }
 
+  /**
+   * Keep the yt-dlp Lanes installed up to date: sites (YouTube above all) change often, and an old
+   * yt-dlp is the usual reason video downloads start failing. Checks at most every few days.
+   */
+  async refreshYtdlp(maxAgeDays = 4): Promise<void> {
+    const bin = this.local("yt-dlp");
+    if (this.installing || !fs.existsSync(bin)) return; // only the copy Lanes manages
+    const age = Date.now() - fs.statSync(bin).mtimeMs;
+    if (age < maxAgeDays * 86_400_000) return;
+    await new Promise<void>((resolve) => {
+      const p = spawn(bin, ["-U"], { windowsHide: true, stdio: "ignore" });
+      const t = setTimeout(() => p.kill(), 120_000);
+      p.on("error", () => resolve());
+      p.on("close", () => {
+        clearTimeout(t);
+        resolve();
+      });
+    });
+    try {
+      // "already up to date" leaves the file alone: mark it checked so we don't ask again every start
+      const now = new Date();
+      fs.utimesSync(bin, now, now);
+    } catch {}
+  }
+
   /** Path to the tool, installing it first if needed (waits for an install already running). */
   async ensure(tool: "ytdlp" | "ffmpeg", onStatus: () => void): Promise<string> {
     const have = () => (tool === "ytdlp" ? this.ytdlp : this.ffmpeg);

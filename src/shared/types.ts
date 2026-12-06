@@ -384,6 +384,8 @@ export interface LanesApi {
   /** open the extension setup page in the default browser */
   openSetupPage(): Promise<boolean>;
   checkForUpdates(): Promise<void>;
+  /** give a download to the browser instead (the extension starts it, or the link opens there) */
+  downloadInBrowser(url: string, referer?: string): Promise<boolean>;
   downloadUpdate(): Promise<void>;
   installUpdate(): Promise<void>;
   cancelShutdown(): Promise<void>;

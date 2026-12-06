@@ -4,6 +4,13 @@ import { HttpError, request } from "./http.js";
 import { sleep, TokenBucket } from "./throttle.js";
 import type { Network, NetworkManager } from "./networks.js";
 
+/** The server said it supports byte ranges, then sent the whole file instead. */
+export class RangesIgnoredError extends Error {
+  constructor() {
+    super("Server ignored the byte range");
+  }
+}
+
 /** The download's file was deleted while it was downloading. */
 export class FileGoneError extends Error {
   constructor() {
@@ -246,6 +253,8 @@ export class SegmentedDownload {
         if (this.ctrl.signal.aborted || this.finished) return;
         const err = e instanceof Error ? e : new Error(String(e));
         if ((err as any).released) continue;
+        // retrying won't change the server's mind: let the caller switch to one plain connection
+        if (err instanceof RangesIgnoredError) return this.fail(err);
         this.lastError = err;
         streak++;
         const n = (this.failures.get(net.id) ?? 0) + 1;
@@ -310,7 +319,8 @@ export class SegmentedDownload {
     const status = res.statusCode ?? 0;
     try {
       if (this.o.ranges) {
-        if (status !== 206) throw new HttpError(status, status === 200 ? "Server ignored the byte range" : undefined);
+        if (status === 200) throw new RangesIgnoredError();
+        if (status !== 206) throw new HttpError(status);
         const m = /bytes\s+(\d+)-/i.exec(String(res.headers["content-range"] ?? ""));
         if (!m || Number(m[1]) !== from) throw new Error("Server returned the wrong byte range");
       } else if (status !== 200) {

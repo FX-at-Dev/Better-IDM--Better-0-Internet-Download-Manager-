@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import { Network, NetworkManager } from "../src/main/networks.js";
 import { FileGoneError, SegmentedDownload } from "../src/main/segmented.js";
 import { TokenBucket } from "../src/main/throttle.js";
-import { probe } from "../src/main/http.js";
+import { familyFor, probe } from "../src/main/http.js";
 import { SettingsStore } from "../src/main/store.js";
 import { Manager } from "../src/main/manager.js";
 import { Tools } from "../src/main/tools.js";
@@ -45,6 +45,16 @@ function serve(req: http.IncomingMessage, res: http.ServerResponse) {
   const disposition = { "Content-Disposition": `attachment; filename*=UTF-8''r%C3%A9sum%C3%A9%20file.bin` };
   if (mode === "norange") return send(DATA, 200, { "Content-Length": DATA.length, ...disposition });
   if (mode === "chunked") return send(DATA, 200, {});
+  // refuses any request with a Range header, serves plain ones
+  if (mode === "rangeforbidden") {
+    if (req.headers.range) return send(Buffer.from("no"), 403, { "Content-Length": 2 });
+    return send(DATA, 200, { "Content-Length": DATA.length, "Content-Disposition": "attachment; filename=plain.bin" });
+  }
+  // says it supports ranges (the size probe gets a 206), then ignores every real range request
+  if (mode === "liar") {
+    if (req.headers.range === "bytes=0-0") return send(DATA.subarray(0, 1), 206, { "Content-Range": `bytes 0-0/${DATA.length}`, "Content-Length": 1 });
+    return send(DATA, 200, { "Content-Length": DATA.length, "Content-Disposition": "attachment; filename=liar.bin" });
+  }
   const m = /bytes=(\d+)-(\d*)/.exec(String(req.headers.range ?? ""));
   if (!m) return send(DATA, 200, { "Content-Length": DATA.length, "Accept-Ranges": "bytes", ...disposition });
   const start = Number(m[1]);
@@ -260,6 +270,50 @@ test("manager: a network that can't reach the server doesn't fail the download",
   assert.equal(job.status, "completed", job.error ?? "");
   assert.equal(fs.statSync(job.path).size, 4096);
   await mgr.shutdown();
+});
+
+test("manager: a server that ignores byte ranges falls back to one connection instead of failing", async () => {
+  const dir = path.join(tmp, "liar");
+  fs.mkdirSync(dir);
+  const store = new SettingsStore(path.join(dir, "settings.json"), path.join(dir, "Downloads"));
+  const mgr = new Manager(dir, store, nets(["127.0.0.1"]), new Tools(path.join(dir, "tools")));
+  const [id] = mgr.add({ urls: [`${base}/liar`] }).added;
+  for (let i = 0; i < 400 && !["completed", "failed"].includes(mgr.jobs.get(id)!.status); i++) await new Promise((r) => setTimeout(r, 50));
+  const job = mgr.jobs.get(id)!;
+  assert.equal(job.status, "completed", job.error ?? "");
+  assert.equal(job.noRanges, true);
+  assert.equal(sha(job.path), SHA);
+  await mgr.shutdown();
+});
+
+test("manager: a server that refuses range requests still downloads over a plain one", async () => {
+  const dir = path.join(tmp, "rangeforbidden");
+  fs.mkdirSync(dir);
+  const store = new SettingsStore(path.join(dir, "settings.json"), path.join(dir, "Downloads"));
+  const mgr = new Manager(dir, store, nets(["127.0.0.1"]), new Tools(path.join(dir, "tools")));
+  const [id] = mgr.add({ urls: [`${base}/rangeforbidden`] }).added;
+  for (let i = 0; i < 400 && !["completed", "failed"].includes(mgr.jobs.get(id)!.status); i++) await new Promise((r) => setTimeout(r, 50));
+  const job = mgr.jobs.get(id)!;
+  assert.equal(job.status, "completed", job.error ?? "");
+  assert.equal(job.filename, "plain.bin");
+  assert.equal(sha(job.path), SHA);
+  await mgr.shutdown();
+});
+
+test("one network: requests take the normal route (IPv6 too); several: each is bound to its adapter", () => {
+  const one = nets(["127.0.0.1"]);
+  assert.deepEqual(one.usable().map((n) => n.isBound), [false]);
+  const two = nets(["127.0.0.1", "127.0.0.2"]);
+  assert.deepEqual(two.usable().map((n) => n.isBound), [true, true]);
+  two.nets.get("n1")!.cfg.enabled = false; // back to one in use
+  assert.deepEqual(two.usable().map((n) => n.isBound), [false]);
+});
+
+test("links locked to an address leave over the same IP family", () => {
+  assert.equal(familyFor(new URL("https://r4.googlevideo.com/videoplayback?ip=2405%3A201%3A680f%3A%3A1&x=1")), 6);
+  assert.equal(familyFor(new URL("https://r4.googlevideo.com/videoplayback?ip=49.43.161.202")), 4);
+  assert.equal(familyFor(new URL("https://example.com/file.zip")), undefined);
+  assert.equal(familyFor(new URL("https://example.com/?ip=localhost")), undefined);
 });
 
 test("manager: unfinished downloads from Prism 1.0.0 keep their data after the rename", () => {

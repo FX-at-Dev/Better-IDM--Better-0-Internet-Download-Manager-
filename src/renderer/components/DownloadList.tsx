@@ -36,7 +36,15 @@ export function DownloadList({
   onAdd: (r?: AddRequest) => void;
   toast: (msg: string, icon?: string) => void;
 }) {
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "added", desc: true });
+  const [sort, setSortState] = useState<{ key: SortKey; desc: boolean }>(loadSort);
+  const setSort = (f: (s: { key: SortKey; desc: boolean }) => { key: SortKey; desc: boolean }) =>
+    setSortState((s) => {
+      const next = f(s);
+      try {
+        localStorage.setItem("lanes.sort", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
   const [menu, setMenu] = useState<{ x: number; y: number; ids: string[] } | null>(null);
   const [anchor, setAnchor] = useState<string | null>(null);
 
@@ -68,8 +76,10 @@ export function DownloadList({
         d = a.order - b.order;
         break;
       default:
-        d = a.createdAt - b.createdAt;
+        // the same time the Date column shows: when it finished, or when it was added
+        d = dateOf(a) - dateOf(b);
     }
+    if (d === 0) d = a.createdAt - b.createdAt;
     return sort.desc ? -d : d;
   });
 
@@ -179,7 +189,7 @@ export function DownloadList({
             {header("progress", "Status", "c-status")}
             <span className="th c-speed">Speed</span>
             <span className="th c-eta">Time left</span>
-            {header("added", "Added", "c-added")}
+            {header("added", "Date", "c-added")}
             <span className="th c-actions" />
           </div>
           <div className="tbody" onClick={(e) => e.target === e.currentTarget && setSelected([])}>
@@ -209,6 +219,24 @@ export function DownloadList({
       {menu && <ContextMenu menu={menu} jobs={jobs} state={state} act={act} close={() => setMenu(null)} />}
     </div>
   );
+}
+
+const SORT_KEYS: SortKey[] = ["added", "name", "size", "progress", "order"];
+
+/** The list keeps its sort order across pages and restarts. */
+function loadSort(): { key: SortKey; desc: boolean } {
+  try {
+    const s = JSON.parse(localStorage.getItem("lanes.sort") || "null");
+    if (s && SORT_KEYS.includes(s.key)) return { key: s.key, desc: !!s.desc };
+  } catch {}
+  return { key: "added", desc: true };
+}
+
+const dateOf = (j: JobView) => j.completedAt ?? j.createdAt;
+
+function dateTitle(j: JobView): string {
+  const f = (t: number) => new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return j.completedAt ? `Added ${f(j.createdAt)}\nFinished ${f(j.completedAt)}` : `Added ${f(j.createdAt)}`;
 }
 
 export function FileIcon({ category, size = 32 }: { category: JobView["category"]; size?: number }) {
@@ -300,7 +328,9 @@ function JobRow({
       </div>
       <div className="td c-speed num">{active && j.speed > 0 ? speed(j.speed) : ""}</div>
       <div className="td c-eta num">{active && j.eta >= 0 ? eta(j.eta) : ""}</div>
-      <div className="td c-added">{ago(j.completedAt ?? j.createdAt)}</div>
+      <div className="td c-added" title={dateTitle(j)}>
+        {ago(dateOf(j))}
+      </div>
       <div className="td c-actions" onClick={(e) => e.stopPropagation()}>
         {active || j.status === "queued" || j.status === "scheduled" ? (
           <Btn kind="icon" small icon="pause" title="Pause" onClick={() => act([j.id], "pause")} />
@@ -350,6 +380,19 @@ function ContextMenu({
       {one?.status === "completed" && item("external", "Open", "open")}
       {item("folderOpen", "Show in folder", "reveal")}
       {item("copy", "Copy link", "copyUrl")}
+      {one && one.kind === "http" && one.status !== "completed" && (
+        <button
+          className="menu-item"
+          onClick={async () => {
+            await api.downloadInBrowser(one.url);
+            act([one.id], "remove");
+            close();
+          }}
+        >
+          <Icon name="globe" size={15} />
+          <span>Download in browser</span>
+        </button>
+      )}
       <div className="menu-sep" />
       {anyActive && item("pause", "Pause", "pause", false, "Space")}
       {anyStopped && item("play", "Resume", "resume", false, "Space")}

@@ -26,6 +26,16 @@ export class StreamOnlyError extends Error {
   }
 }
 
+/**
+ * yt-dlp's generic extractor only found a plain file at this link (an .exe, a .zip …), not a video.
+ * It should be downloaded as a normal file, under its real name and in its real folder.
+ */
+export class DirectFileError extends Error {
+  constructor(public url: string) {
+    super("direct-file");
+  }
+}
+
 const HTTP = "[protocol^=http][protocol!*=dash][protocol!*=m3u8]";
 
 /** Height-based selector for downloads added without the picker (extension, bulk add). Plain HTTP first, streams as a fallback. */
@@ -61,6 +71,8 @@ interface YtInfo extends YtFormat {
   duration?: number;
   thumbnail?: string;
   extractor_key?: string;
+  /** set by the generic extractor when the link is a file rather than a page */
+  direct?: boolean;
   webpage_url_domain?: string;
   formats?: YtFormat[];
   requested_formats?: YtFormat[];
@@ -70,7 +82,7 @@ interface YtInfo extends YtFormat {
 
 function commonArgs(tools: Tools, net: Network | null, cookiesFrom: string): string[] {
   const args = ["--no-warnings", "--no-playlist"];
-  if (net?.cfg.address) args.push("--source-address", net.cfg.address);
+  if (net?.isBound) args.push("--source-address", net.cfg.address);
   if (cookiesFrom) args.push("--cookies-from-browser", cookiesFrom);
   const js = tools.jsRuntime;
   if (js) args.push("--js-runtimes", js);
@@ -243,6 +255,7 @@ export async function probeMedia(tools: Tools, url: string, net: Network | null,
   const bin = ytdlp(tools);
   const args = ["-J", "--flat-playlist", ...commonArgs(tools, net, cookiesFrom), "--", url];
   const info = JSON.parse(await run(bin, args, { signal, timeoutMs: 90_000, env: tools.env })) as YtInfo;
+  if (info.direct) throw new DirectFileError(info.url || url);
   const site = (info.webpage_url_domain ?? hostOf(url)).replace(/^(www|m)\./, "");
   if (info._type === "playlist") {
     const entries = (info.entries ?? []).map((e) => e.url || e.webpage_url || "").filter((u) => /^https?:/.test(u));
@@ -275,6 +288,7 @@ async function resolveOn(tools: Tools, pageUrl: string, selector: string, net: N
   const args = ["-J", "-f", selector, ...commonArgs(tools, net, cookiesFrom), "--", pageUrl];
   const info = JSON.parse(await run(ytdlp(tools), args, { signal, timeoutMs: 120_000, env: tools.env })) as YtInfo;
   if (info._type === "playlist") throw new Error("This link is a playlist — add it from the New download dialog");
+  if (info.direct) throw new DirectFileError(info.url || pageUrl);
   return info;
 }
 

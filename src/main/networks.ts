@@ -13,6 +13,15 @@ export class Network {
   httpAgent: http.Agent;
   httpsAgent: https.Agent;
   present = true;
+  /**
+   * Bind requests to this adapter's address. Only worth it when several networks share a download:
+   * a bound socket is IPv4-only and leaves through one fixed address, which breaks links a site
+   * locked to the IP the browser used (often IPv6, or a carrier NAT address that changes between
+   * connections). With a single network, requests take the computer's normal route instead.
+   */
+  bound = true;
+  private freeHttp = new http.Agent({ keepAlive: true, maxSockets: 64 });
+  private freeHttps = new https.Agent({ keepAlive: true, maxSockets: 64 });
 
   constructor(
     public cfg: NetworkConfig,
@@ -27,6 +36,16 @@ export class Network {
 
   get id(): string {
     return this.cfg.id;
+  }
+
+  /** True when requests leave through this adapter's own address. */
+  get isBound(): boolean {
+    return this.bound && !!this.cfg.address;
+  }
+
+  agentFor(isHttps: boolean): http.Agent {
+    if (this.isBound) return isHttps ? this.httpsAgent : this.httpAgent;
+    return isHttps ? this.freeHttps : this.freeHttp;
   }
 
   connections(defaultCount: number): number {
@@ -53,6 +72,8 @@ export class Network {
   destroy(): void {
     this.httpAgent.destroy();
     this.httpsAgent.destroy();
+    this.freeHttp.destroy();
+    this.freeHttps.destroy();
   }
 }
 
@@ -141,6 +162,7 @@ export class NetworkManager {
     });
     for (const [id, old] of this.nets) if (!next.has(id)) old.destroy();
     this.nets = next;
+    this.rebind();
 
     const changed = JSON.stringify(configs) !== JSON.stringify(s.networks);
     if (changed) this.saveNetworks(configs);
@@ -148,7 +170,15 @@ export class NetworkManager {
 
   /** Networks a download may use right now. */
   usable(): Network[] {
-    return [...this.nets.values()].filter((n) => n.cfg.enabled && n.present);
+    const list = [...this.nets.values()].filter((n) => n.cfg.enabled && n.present);
+    this.rebind(list);
+    return list;
+  }
+
+  /** Bind sockets only while more than one network is in use (see Network.bound). */
+  private rebind(list = [...this.nets.values()].filter((n) => n.cfg.enabled && n.present)): void {
+    const several = list.length > 1;
+    for (const n of this.nets.values()) n.bound = several;
   }
 
   get(id: string): Network | undefined {

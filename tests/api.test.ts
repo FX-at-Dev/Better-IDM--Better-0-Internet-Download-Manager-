@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { startApi } from "../src/main/api.js";
 import { defaultSettings } from "../src/main/store.js";
+import { BrowserHandoff } from "../src/main/handoff.js";
 
 const PORT = 46813;
 const SELF = `http://127.0.0.1:${PORT}`;
 const settings = { ...defaultSettings(), extensionBrowsers: [] as string[] };
 const calls: { seen: string[]; open: string[]; ask: number; add: number } = { seen: [], open: [], ask: 0, add: 0 };
 let server: http.Server;
+const opened: string[] = [];
+const handoff = new BrowserHandoff((u) => opened.push(u), 150);
 
 before(async () => {
   server = await startApi(
@@ -25,6 +28,8 @@ before(async () => {
       extensionPaths: () => ({ chrome: "C:\\Users\\a\\Lanes\\extension\\chrome", firefox: "C:\\x\\firefox\\manifest.json" }),
       storeLinks: () => ({}),
       openForSetup: (a, b) => void calls.open.push(`${a}:${b}`),
+      takeHandoffs: () => handoff.take(),
+      passes: (...u) => handoff.passes(...u),
     },
     PORT,
   );
@@ -112,4 +117,28 @@ test("web pages can't add downloads; caught downloads open the download window b
   const v = await req("POST", "/api/add", ext, JSON.stringify({ url: "https://youtube.com/watch?v=x", media: true }));
   assert.equal(JSON.parse(v.text).asked, true);
   assert.equal(calls.ask, 2);
+});
+
+test("Download in browser: the extension collects the hand-off, and Lanes won't take that link back", async () => {
+  const ext = { "Content-Type": "application/json", Origin: "chrome-extension://abc" };
+  const link = "https://download.example.com/one-time?token=abc";
+  assert.equal(handoff.send(link, "https://example.com/page"), true);
+  assert.equal(handoff.send("javascript:alert(1)"), false, "only web links");
+
+  // web pages can't read the queue
+  assert.equal((await req("GET", "/api/handoff", { Origin: "https://evil.example" })).status, 403);
+  const got = await req("GET", "/api/handoff", { Origin: "chrome-extension://abc" });
+  assert.deepEqual(JSON.parse(got.text).items, [{ url: link, referer: "https://example.com/page" }]);
+  assert.deepEqual(JSON.parse((await req("GET", "/api/handoff", { Origin: "chrome-extension://abc" })).text).items, [], "given out once");
+
+  // the browser starts it; the extension offers it to Lanes again: refused, so the browser keeps it
+  const before = calls.ask + calls.add;
+  const back = await req("POST", "/api/add", ext, JSON.stringify({ url: "https://cdn.example.com/redirected", originalUrl: link }));
+  assert.equal(back.status, 409);
+  assert.equal(calls.ask + calls.add, before);
+
+  // nobody collected it: it opens in the default browser instead
+  handoff.send("https://example.com/b.zip");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(opened, ["https://example.com/b.zip"]);
 });

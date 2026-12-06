@@ -18,6 +18,10 @@ export interface ApiDeps {
   extensionPaths: () => { chrome: string; firefox: string };
   storeLinks: () => StoreLinks;
   openForSetup: (action: "folder", browser: string) => void;
+  /** downloads given back to the browser ("Download in browser"), for the extension to start */
+  takeHandoffs: () => { url: string; referer?: string }[];
+  /** true for a link that was just handed back to the browser: Lanes must not take it again */
+  passes: (...urls: unknown[]) => boolean;
 }
 
 /**
@@ -108,6 +112,7 @@ export function startApi(deps: ApiDeps, port: number): Promise<http.Server> {
         settings: { intercept: s.intercept, interceptMinMB: s.interceptMinMB, defaultQuality: s.defaultQuality },
       });
     }
+    if (req.method === "GET" && url.pathname === "/api/handoff") return send(200, { items: deps.takeHandoffs() });
     if (req.method !== "POST") return send(404, { error: "not found" });
     if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return send(415, { error: "json only" });
 
@@ -132,6 +137,8 @@ export function startApi(deps: ApiDeps, port: number): Promise<http.Server> {
         const urls: string[] = Array.isArray(body.urls) ? body.urls : [body.url];
         const clean = urls.filter((u) => typeof u === "string" && /^(https?:|magnet:)/i.test(u)).slice(0, 200);
         if (!clean.length) return send(400, { error: "no valid url" });
+        // handed back to the browser on purpose: refuse it, so the extension lets the browser keep it
+        if (clean.length === 1 && deps.passes(body.url, body.originalUrl)) return send(409, { passthrough: true });
         const common = {
           urls: clean,
           media: !!body.media,

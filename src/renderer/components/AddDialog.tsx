@@ -110,6 +110,8 @@ export function AddDialog({
 
   const waiting = !!single && (!probe || probe.loading || probe.url !== single);
   const blocked = !!single && !waiting && !asFile && (r?.kind === "needs-ytdlp" || (r?.kind === "error" && !r.canDownloadAnyway) || (r?.kind === "media" && !option));
+  // a file caught from the browser (or a link Lanes can't read) can go back to the browser
+  const inBrowser = !!single && /^https?:/i.test(single) && !media?.playlist && (request.source === "extension" || r?.kind === "error");
   const canSubmit = valid.length > 0 && !busy && !waiting && !blocked && !(r?.kind === "error" && !asFile && single);
 
   const submit = async (allowDuplicates = false) => {
@@ -330,6 +332,19 @@ export function AddDialog({
             <span>Don't start yet</span>
           </label>
           <div className="grow" />
+          {inBrowser && (
+            <Btn
+              icon="globe"
+              title="Let the browser download this file instead of Lanes"
+              onClick={async () => {
+                await api.downloadInBrowser(single!, request.referer);
+                onAdded(0, "Sent to your browser");
+                onClose();
+              }}
+            >
+              Download in browser
+            </Btn>
+          )}
           <Btn onClick={onClose}>Cancel</Btn>
           <Btn kind="primary" type="submit" icon="download" disabled={!canSubmit}>
             {busy ? "Adding…" : paused ? "Add" : media?.playlist ? `Download ${media.playlist.count} videos` : valid.length > 1 ? `Download ${valid.length}` : "Download"}

@@ -23,10 +23,11 @@ import { Manager, type JobRecord } from "./manager.js";
 import { startApi } from "./api.js";
 import { categoryOf, filenameFromUrl, isMediaSite, looksDownloadable, pickFilename } from "./naming.js";
 import { probe } from "./http.js";
-import { probeMedia } from "./media.js";
+import { DirectFileError, probeMedia } from "./media.js";
 import { readStoreIds, registerExternalExtensions, storeLinks } from "./stores.js";
 import { shutdownTorrents, torrentAvailable } from "./torrent.js";
 import { Updater } from "./updater.js";
+import { BrowserHandoff } from "./handoff.js";
 import type { AddOptions, AddRequest, AppState, ClipboardOffer, CompleteAction, Inspection, JobAction, NetworkConfig, Settings } from "../shared/types.js";
 
 const isDev = !!process.env.LANES_DEV;
@@ -85,6 +86,7 @@ let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
 const updater = new Updater();
+const handoff = new BrowserHandoff((url) => void shell.openExternal(url));
 let api: http.Server | null = null;
 let apiPort = 0;
 let pending: { action: CompleteAction; at: number; queue: string; timer: NodeJS.Timeout } | null = null;
@@ -391,6 +393,8 @@ async function restartApi(): Promise<void> {
         extensionPaths: () => ({ chrome: chromiumExtDir(), firefox: path.join(firefoxExtDir(), "manifest.json") }),
         storeLinks: () => storeLinks(STORE_IDS),
         openForSetup: (_action, browser) => openForSetup(browser as SetupBrowser),
+        takeHandoffs: () => handoff.take(),
+        passes: (...urls) => handoff.passes(...urls),
       },
       port,
     );
@@ -462,6 +466,11 @@ async function inspect(url: string, h: { cookie?: string; referer?: string; ua?:
     inspectCache.set(url, { at: Date.now(), r });
     return r;
   } catch (e) {
+    if (e instanceof DirectFileError) {
+      // not a video page, just a file (the check above couldn't reach it): offer it as a file
+      const name = pickFilename({ url: e.url });
+      return { kind: "file", url: e.url, name, size: -1, type: "", resumable: false, category: categoryOf(name) };
+    }
     const msg = (e as Error).message || "";
     if (/unsupported url|no video|no media|unable to extract|no suitable/i.test(msg))
       return { kind: "error", message: httpError || "No video or downloadable file was found at this link.", canDownloadAnyway: true };
@@ -578,6 +587,7 @@ function registerIpc(): void {
     pushState();
     return s;
   });
+  ipcMain.handle("downloadInBrowser", (_e, url: string, referer?: string) => handoff.send(String(url || ""), referer ? String(referer) : undefined));
   ipcMain.handle("update", (_e, cmd: string) => {
     if (cmd === "check") return updater.check();
     if (cmd === "download") return updater.download();
@@ -748,6 +758,9 @@ app.whenReady().then(async () => {
     icon,
     showWindow,
   });
+  // keep yt-dlp current (checked a minute after start, then daily)
+  setTimeout(() => void tools.refreshYtdlp(), 60_000);
+  setInterval(() => void tools.refreshYtdlp(), 86_400_000);
   watchClipboard();
   handleArgv(process.argv);
   manager.schedule();

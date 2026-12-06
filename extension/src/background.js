@@ -47,16 +47,54 @@ async function request(path, body, timeout = 6000) {
 
 async function post(body) {
   const data = await request("/api/add", body);
-  if (data) badge("✓", "Sent to Lanes");
+  if (data) {
+    badge("✓", "Sent to Lanes");
+    watchHandoffs(); // the user may still pick "Download in browser" in Lanes
+  }
   return !!data;
 }
 
-async function sendDirect(url, referer, filename) {
+async function sendDirect(url, referer, filename, originalUrl) {
   let cookie = "";
   try {
     cookie = (await api.cookies.getAll({ url })).map((k) => `${k.name}=${k.value}`).join("; ");
   } catch {}
-  return post({ url, cookie, referer: referer || "", filename: filename || "", ua: navigator.userAgent });
+  return post({ url, originalUrl: originalUrl || url, cookie, referer: referer || "", filename: filename || "", ua: navigator.userAgent });
+}
+
+// "Download in browser": Lanes gives a download back. We start it as a normal browser download
+// and leave it alone (it's in `bypass`, and Chrome marks it as ours with byExtensionId).
+const bypass = new Map(); // url -> until
+const bypassed = (item) => {
+  const now = Date.now();
+  for (const [u, t] of bypass) if (t < now) bypass.delete(u);
+  return item.byExtensionId === api.runtime.id || bypass.has(item.url) || bypass.has(item.finalUrl);
+};
+async function takeHandoffs() {
+  const data = await request("/api/handoff", undefined, 2000);
+  for (const h of data?.items || []) {
+    if (!/^https?:/.test(h.url)) continue;
+    bypass.set(h.url, Date.now() + 120000);
+    try {
+      await api.downloads.download({ url: h.url });
+      badge("↓", "Downloading in the browser");
+    } catch {}
+  }
+}
+// After sending something to Lanes, check for hand-backs for a few minutes (while its window is
+// open, or in case the download fails). Calling an extension API each round keeps the worker awake.
+let watchUntil = 0;
+async function watchHandoffs(ms = 180000) {
+  const running = Date.now() < watchUntil;
+  watchUntil = Math.max(watchUntil, Date.now() + ms);
+  if (running) return;
+  while (Date.now() < watchUntil) {
+    await takeHandoffs();
+    await new Promise((r) => setTimeout(r, 1500));
+    try {
+      await api.runtime.getPlatformInfo();
+    } catch {}
+  }
 }
 
 // No quality = Lanes opens its quality picker.
@@ -71,6 +109,7 @@ async function sync() {
   if (!data || data.app !== "lanes") return null;
   const patch = { intercept: !!data.settings.intercept, minMB: Number(data.settings.interceptMinMB) || 0 };
   await api.storage.local.set(patch);
+  takeHandoffs();
   return { ...data, ...patch };
 }
 
@@ -79,12 +118,14 @@ async function sync() {
 api.downloads.onCreated.addListener(async (item) => {
   const url = item.finalUrl || item.url;
   if (!/^https?:/.test(url)) return; // blob:/data: downloads can't be handed over
+  if (bypassed(item)) return; // handed back by Lanes: the browser keeps it
   const live = await sync();
   if (!live || !live.intercept) return;
   const size = Number(item.fileSize);
   if (live.minMB && size > 0 && size < live.minMB * 1048576) return;
   const name = (item.filename || "").split(/[\\/]/).pop();
-  if (await sendDirect(url, item.referrer, name)) {
+  // Lanes answers 409 for a link it just handed back, so the browser keeps it
+  if (await sendDirect(url, item.referrer, name, item.url)) {
     try {
       await api.downloads.cancel(item.id);
       await api.downloads.erase({ id: item.id });

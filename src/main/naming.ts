@@ -7,7 +7,7 @@ const EXT: Record<Exclude<Category, "torrents" | "other">, string[]> = {
   audio: ["mp3", "m4a", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "alac", "aiff", "aif", "ape", "amr", "mid", "midi", "mka", "weba", "m4b"],
   documents: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "odt", "ods", "odp", "epub", "mobi", "azw3", "csv", "md", "djvu", "xps", "pages", "numbers", "key", "one"],
   archives: ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz", "tbz2", "txz", "lz", "lzma", "z", "arj", "zipx", "iso", "img", "dmg", "cab", "001"],
-  programs: ["exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "apk", "xapk", "deb", "rpm", "appimage", "pkg", "bat", "cmd", "jar", "msu", "vsix"],
+  programs: ["exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "apk", "xapk", "apks", "deb", "rpm", "appimage", "pkg", "mpkg", "bat", "cmd", "ps1", "jar", "msu", "vsix", "zxp", "crx", "xpi", "run", "flatpakref", "snap"],
   images: ["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "svg", "tif", "tiff", "heic", "heif", "avif", "ico", "raw", "psd", "cr2", "cr3", "nef", "arw", "dng"],
 };
 

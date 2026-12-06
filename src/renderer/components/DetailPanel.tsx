@@ -84,9 +84,23 @@ export function DetailPanel({ job: j, state, colors, onClose }: { job: JobView; 
               {j.status === "failed" ? "Retry" : "Resume"}
             </Btn>
           )}
-          <Btn icon="folderOpen" small onClick={() => api.action([j.id], "reveal")}>
-            Show in folder
-          </Btn>
+          {j.status === "failed" && j.kind === "http" ? (
+            <Btn
+              icon="globe"
+              small
+              title="Let the browser download this file instead"
+              onClick={async () => {
+                await api.downloadInBrowser(j.url);
+                api.action([j.id], "remove");
+              }}
+            >
+              Download in browser
+            </Btn>
+          ) : (
+            <Btn icon="folderOpen" small onClick={() => api.action([j.id], "reveal")}>
+              Show in folder
+            </Btn>
+          )}
           <div className="grow" />
           <Btn kind="icon" icon="copy" small title="Copy link" onClick={() => api.action([j.id], "copyUrl")} />
           <Btn kind="icon" icon="refresh" small title="Restart from scratch" onClick={() => api.action([j.id], "restart")} />
