@@ -1,6 +1,6 @@
 # Installs a published Mac release on GitHub's Mac machines and checks the Mac fixes in it:
 # it starts, downloads yt-dlp + ffmpeg by itself and can run them, downloads files, opens Finder on
-# the extension folder, and quits cleanly (no "Tray is destroyed" error).
+# the extension folder, takes ⌘ shortcuts, and quits cleanly (no "Tray is destroyed" error).
 # Run it from the Actions tab (Run workflow) or by pushing the mac-test branch.
 name: Mac test
 
@@ -10,8 +10,8 @@ on:
   workflow_dispatch:
     inputs:
       versions:
-        description: Versions to test (JSON list)
-        default: '["1.1.7"]'
+        description: Versions to test (JSON list; "latest" = newest release)
+        default: '["latest"]'
 
 permissions:
   contents: read
@@ -23,13 +23,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(github.event.inputs.versions || '["1.1.6","1.1.7"]') }}
+        version: ${{ fromJSON(github.event.inputs.versions || '["latest"]') }}
         arch: [arm64, x64]
         include:
           - { arch: arm64, os: macos-latest }
           - { arch: x64, os: macos-15-intel }
     env:
-      V: ${{ matrix.version }}
+      VERSION_IN: ${{ matrix.version }}
       ARCH: ${{ matrix.arch }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -38,6 +38,10 @@ jobs:
           set -e
           T="$RUNNER_TEMP"
           echo "T=$T" >> "$GITHUB_ENV"
+          V="$VERSION_IN"
+          if [ "$V" = latest ]; then V=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName); V="${V#v}"; fi
+          echo "V=$V" >> "$GITHUB_ENV"
+          echo "Testing Lanes $V"
           gh release download "v$V" -R "$GITHUB_REPOSITORY" -p "Lanes-$V-mac-$ARCH.dmg" -D "$T"
           hdiutil attach -nobrowse -quiet -mountpoint "$T/mnt" "$T/Lanes-$V-mac-$ARCH.dmg"
           mkdir -p "$T/Applications"
@@ -67,6 +71,29 @@ jobs:
       - name: Screenshot of the window
         if: always()
         run: sleep 3; screencapture -x "$T/shots/1-window.png" || true
+
+      - name: ⌘ shortcuts (⌘N, ⌘F) and ⌘ on the setup page
+        id: keys
+        continue-on-error: true
+        run: |
+          osa() { perl -e 'alarm shift; exec @ARGV' 15 osascript "$@"; }
+          osa -e 'tell application id "app.prism.downloadmanager" to activate' || true
+          sleep 1
+          osa -e 'tell application "System Events" to keystroke "n" using command down' || echo "::warning::could not send ⌘N"
+          sleep 2
+          screencapture -x "$T/shots/k1-cmd-n.png" || true
+          osa -e 'tell application "System Events" to key code 53' || true
+          sleep 1
+          osa -e 'tell application "System Events" to keystroke "f" using command down' || echo "::warning::could not send ⌘F"
+          sleep 1
+          osa -e 'tell application "System Events" to keystroke "zoo"' || true
+          sleep 1
+          screencapture -x "$T/shots/k2-cmd-f.png" || true
+          osa -e 'tell application "System Events" to key code 53' || true
+          page=$(curl -s http://127.0.0.1:6812/welcome)
+          echo "setup page shows: $(echo "$page" | grep -o '⌘[TVC]' | sort -u | xargs)"
+          if echo "$page" | grep -q 'Ctrl'; then echo "::error::the setup page still says Ctrl"; exit 1; fi
+          echo "$page" | grep -q '⌘T'
 
       - name: yt-dlp and ffmpeg install themselves and run
         id: tools
@@ -152,6 +179,7 @@ jobs:
             echo "### Lanes $V, macOS $ARCH ($(sw_vers -productVersion))"
             echo "| Check | Result |"
             echo "|---|---|"
+            echo "| Setup page shows ⌘ (⌘N / ⌘F: see screenshots) | $(r '${{ steps.keys.outcome }}') |"
             echo "| yt-dlp + ffmpeg install themselves and run | $(r '${{ steps.tools.outcome }}') |"
             echo "| Download a file | $(r '${{ steps.file.outcome }}') |"
             echo "| Download a YouTube video (merge with ffmpeg) | $(r '${{ steps.video.outcome }}') |"
@@ -172,6 +200,6 @@ jobs:
       - name: Fail if a fix doesn't hold (1.1.7 on)
         if: matrix.version != '1.1.6'
         run: |
-          for o in "${{ steps.tools.outcome }}" "${{ steps.file.outcome }}" "${{ steps.finder.outcome }}" "${{ steps.quit.outcome }}"; do
+          for o in "${{ steps.keys.outcome }}" "${{ steps.tools.outcome }}" "${{ steps.file.outcome }}" "${{ steps.finder.outcome }}" "${{ steps.quit.outcome }}"; do
             [ "$o" = success ] || exit 1
           done
