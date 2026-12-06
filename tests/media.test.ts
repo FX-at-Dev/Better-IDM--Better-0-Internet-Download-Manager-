@@ -87,5 +87,8 @@ test("a site with a single unlabelled file still gets an option", () => {
 test("height selector falls back to streams and then anything", () => {
   assert.match(formatSelector("720"), /\[height<=720\]/);
   assert.ok(formatSelector("720").endsWith("/b"));
+  // lower than anything offered: fall back to the smallest video + audio instead of failing
+  assert.match(formatSelector("144"), /\/wv\*\+ba\/w\/b$/);
+  assert.ok(!formatSelector("best").includes("wv*"));
   assert.ok(formatSelector("audio").startsWith("ba"));
 });

@@ -547,6 +547,8 @@ export class Manager {
     } catch (e) {
       if (e instanceof StreamOnlyError) {
         media.stream = true;
+        // added without the quality picker (extension, bulk add): name the file after the video, not "Video"
+        if (e.title && !media.title) media.title = e.title;
         return this.runMediaNative(job, rt, selector);
       }
       if (e instanceof DirectFileError) return this.asPlainFile(job, rt, e.url);

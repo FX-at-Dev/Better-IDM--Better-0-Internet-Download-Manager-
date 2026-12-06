@@ -21,7 +21,8 @@ export interface Resolved {
 
 /** The chosen formats are HLS/DASH streams, which yt-dlp has to download itself. */
 export class StreamOnlyError extends Error {
-  constructor() {
+  /** The video's title, so the file can still be named after it. */
+  constructor(public title?: string) {
     super("stream-only");
   }
 }
@@ -42,7 +43,9 @@ const HTTP = "[protocol^=http][protocol!*=dash][protocol!*=m3u8]";
 export function formatSelector(quality: string): string {
   if (quality === "audio") return `ba${HTTP}/ba/b`;
   const h = /^\d+$/.test(quality) ? `[height<=${quality}]` : "";
-  return `bv*${h}${HTTP}+ba${HTTP}/b${h}${HTTP}/bv*${h}+ba/b${h}/b`;
+  // nothing that small (or a site with only higher resolutions): take the closest, i.e. the smallest there is
+  const smallest = h ? "/wv*+ba/w" : "";
+  return `bv*${h}${HTTP}+ba${HTTP}/b${h}${HTTP}/bv*${h}+ba/b${h}${smallest}/b`;
 }
 
 interface YtFormat {
@@ -320,7 +323,7 @@ export async function resolveMedia(tools: Tools, pageUrl: string, selector: stri
   }
   const primary = ok[0].r.value;
   const fmts = partsOf(primary);
-  if (fmts.some((f) => isStream(f) || !f.url)) throw new StreamOnlyError();
+  if (fmts.some((f) => isStream(f) || !f.url)) throw new StreamOnlyError(primary.title || undefined);
   const parts: MediaPart[] = fmts.map((f) => {
     const sources: Record<string, string> = {};
     for (const { r, net } of ok) {
