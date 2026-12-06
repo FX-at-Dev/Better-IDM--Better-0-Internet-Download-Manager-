@@ -12,14 +12,14 @@ Website: https://fx-at-dev.github.io/Better-IDM--Better-0-Internet-Download-Mana
 
 **[⬇ Download Lanes](https://fx-at-dev.github.io/Better-IDM--Better-0-Internet-Download-Manager-/)** — the website picks the right file for your system. Or grab any file from the [latest release](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/latest):
 
-Current version: **1.1.7**
+Current version: **1.1.8**
 
 | System | File |
 |---|---|
-| Windows | [Installer](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.7/Lanes-Setup-1.1.7.exe) · [Portable](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.7/Lanes-1.1.7-portable.exe) |
-| macOS | [Apple Silicon (M1–M4)](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.7/Lanes-1.1.7-mac-arm64.dmg) · [Intel](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.7/Lanes-1.1.7-mac-x64.dmg) |
-| Linux | [AppImage](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.7/Lanes-1.1.7-linux-x86_64.AppImage) · [.deb](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.7/lanes_1.1.7_amd64.deb) · [.tar.gz](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.7/Lanes-1.1.7-linux-x64.tar.gz) |
-| Browser stores | [Chrome / Edge package](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.7/lanes-chrome-edge-1.1.7.zip) · [Firefox package](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.7/lanes-firefox-1.1.7.zip) |
+| Windows | [Installer](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.8/Lanes-Setup-1.1.8.exe) · [Portable](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.8/Lanes-1.1.8-portable.exe) |
+| macOS | [Apple Silicon (M1–M4)](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.8/Lanes-1.1.8-mac-arm64.dmg) · [Intel](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.8/Lanes-1.1.8-mac-x64.dmg) |
+| Linux | [AppImage](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.8/Lanes-1.1.8-linux-x86_64.AppImage) · [.deb](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.8/lanes_1.1.8_amd64.deb) · [.tar.gz](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.8/Lanes-1.1.8-linux-x64.tar.gz) |
+| Browser stores | [Chrome / Edge package](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.8/lanes-chrome-edge-1.1.8.zip) · [Firefox package](https://github.com/FX-at-Dev/Better-IDM--Better-0-Internet-Download-Manager-/releases/download/v1.1.8/lanes-firefox-1.1.8.zip) |
 
 **Updates:** from 1.1.4 on, the Windows installer and the Linux AppImage download new versions by themselves and install them when Lanes restarts (Settings → Updates). The portable, macOS and package builds tell you when a new version is out. If you have 1.1.3 or older, install the latest version once by hand.
 
