@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import type http from "node:http";
 import crypto from "node:crypto";
 import {
@@ -132,7 +132,17 @@ function openForSetup(browser: SetupBrowser): void {
   const target = browser === "firefox" ? path.join(firefoxExtDir(), "manifest.json") : chromiumExtDir();
   lastClip = target;
   clipboard.writeText(target);
-  shell.showItemInFolder(target);
+  revealInFolder(target);
+}
+
+/** Open a folder window with the item selected, in front of the browser that asked for it. */
+function revealInFolder(target: string): void {
+  if (process.platform === "darwin") {
+    // Finder comes to the front with `open -R`; showItemInFolder can open it behind the browser, or not at all
+    execFile("open", ["-R", target], (err) => {
+      if (err) shell.showItemInFolder(target);
+    });
+  } else shell.showItemInFolder(target);
 }
 
 /** Open the extension setup page in the user's default browser. */
@@ -317,7 +327,7 @@ function buildTray(): void {
 }
 
 function updateTrayMenu(): void {
-  if (!tray) return;
+  if (!tray || tray.isDestroyed()) return; // gone while quitting (the 3 s timer can still fire)
   const t = manager.totals();
   tray.setToolTip(t.active ? `Lanes — ${t.active} downloading, ${fmtSpeed(t.speed)}` : "Lanes");
   tray.setContextMenu(
@@ -351,7 +361,7 @@ function notifyFinished(job: JobRecord, ok: boolean): void {
     silent: false,
   });
   n.on("click", () => {
-    if (ok && job.path) shell.showItemInFolder(job.path);
+    if (ok && job.path) revealInFolder(job.path);
     else showWindow();
   });
   n.show();
@@ -615,7 +625,7 @@ function registerIpc(): void {
         if (!j) continue;
         if (action === "copyUrl") clipboard.writeText(j.url), (lastClip = j.url);
         else if (action === "open" && j.path && fs.existsSync(j.path)) shell.openPath(j.path);
-        else if (j.path && fs.existsSync(j.path)) shell.showItemInFolder(j.path);
+        else if (j.path && fs.existsSync(j.path)) revealInFolder(j.path);
         else if (fs.existsSync(j.dir)) shell.openPath(j.dir);
       }
       return;
@@ -733,6 +743,7 @@ async function shutdown(): Promise<void> {
   await manager.shutdown();
   await shutdownTorrents().catch(() => {});
   tray?.destroy();
+  tray = null;
 }
 
 async function quit(): Promise<void> {
@@ -751,6 +762,11 @@ app.on("before-quit", (e) => {
     e.preventDefault();
     void quit();
   }
+});
+
+// macOS: clicking Lanes in the Dock brings the window back (it may be hidden in the menu bar)
+app.on("activate", () => {
+  if (app.isReady()) showWindow();
 });
 
 app.on("window-all-closed", () => {
@@ -810,6 +826,8 @@ app.whenReady().then(async () => {
     icon,
     showWindow,
   });
+  // video support works out of the box: fetch yt-dlp and ffmpeg in the background if they're missing
+  if (!process.env.LANES_SNAP) setTimeout(() => void prepareTools(), 20_000);
   // keep yt-dlp current (checked a minute after start, then daily)
   setTimeout(() => void tools.refreshYtdlp(), 60_000);
   setInterval(() => void tools.refreshYtdlp(), 86_400_000);
@@ -826,6 +844,15 @@ app.whenReady().then(async () => {
     pushState();
   });
 });
+
+/** Install yt-dlp and ffmpeg once, quietly, so nobody has to install anything by hand. */
+async function prepareTools(): Promise<void> {
+  for (const t of ["ytdlp", "ffmpeg"] as const) {
+    const have = t === "ytdlp" ? tools.ytdlp : tools.ffmpeg;
+    if (have || tools.installing) continue;
+    await tools.install(t, pushState).catch((e) => console.error("tool install", t, (e as Error).message));
+  }
+}
 
 /** macOS can't pass --hidden to login items; ask the OS instead. */
 function openedAtLogin(): boolean {

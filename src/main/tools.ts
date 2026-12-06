@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import zlib from "node:zlib";
+import { pipeline } from "node:stream/promises";
 import { request } from "./http.js";
 
 const isWin = process.platform === "win32";
@@ -109,8 +111,25 @@ export class Tools {
           onStatus();
         });
         if (!isWin) fs.chmodSync(dest, 0o755);
+        makeRunnable(dest);
+      } else if (!isWin) {
+        // a single static ffmpeg for this Mac / Linux machine (Apple Silicon, Intel, x64 or arm64)
+        const plat = process.platform === "darwin" ? "darwin" : "linux";
+        const arch = process.arch === "arm64" ? "arm64" : "x64";
+        const gz = path.join(this.dir, "ffmpeg.gz");
+        await downloadTo(`https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-${plat}-${arch}.gz`, gz, (m) => {
+          this.message = m;
+          onStatus();
+        });
+        this.message = "Extracting…";
+        onStatus();
+        const dest = this.local("ffmpeg");
+        await pipeline(fs.createReadStream(gz), zlib.createGunzip(), fs.createWriteStream(dest + ".tmp"));
+        fs.chmodSync(dest + ".tmp", 0o755);
+        fs.renameSync(dest + ".tmp", dest);
+        fs.rmSync(gz, { force: true });
+        makeRunnable(dest);
       } else {
-        if (!isWin) throw new Error("Install ffmpeg with your package manager (brew / apt), then restart Lanes.");
         const zip = path.join(this.dir, "ffmpeg.zip");
         await downloadTo(
           "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
@@ -144,6 +163,17 @@ export class Tools {
       onStatus();
     }
   }
+}
+
+/**
+ * macOS: make sure a downloaded tool will start. Clear any quarantine flag, and if it still won't
+ * run (Apple Silicon refuses unsigned code), give it an ad-hoc signature.
+ */
+function makeRunnable(bin: string): void {
+  if (process.platform !== "darwin") return;
+  spawnSync("xattr", ["-d", "com.apple.quarantine", bin], { stdio: "ignore" });
+  const ok = () => spawnSync(bin, ["--version"], { stdio: "ignore", timeout: 20_000 }).status === 0 || spawnSync(bin, ["-version"], { stdio: "ignore", timeout: 20_000 }).status === 0;
+  if (!ok()) spawnSync("codesign", ["--force", "--sign", "-", bin], { stdio: "ignore" });
 }
 
 function findFile(dir: string, name: string): string | null {

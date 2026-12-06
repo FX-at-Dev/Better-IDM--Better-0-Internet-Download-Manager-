@@ -1,6 +1,8 @@
 # Lanes
 
-A download manager that pulls every file over **all of your network connections at once**, wrapped in a Liquid Glass interface.
+A download manager that pulls every file over **all of your network connections at once**, with 19 themes from Liquid Glass to Synthwave.
+
+![Lanes in the Ocean theme, downloading one file over Wi-Fi, Ethernet and a phone at once](site/img/2-multi-network.png)
 
 A from-scratch rebuild of the ideas in [Qorvex](https://github.com/PagalSarthak/qorvex) (MIT), in Electron + TypeScript + React.
 
@@ -37,7 +39,7 @@ The builds aren't code-signed yet, so the first launch needs one extra click: Wi
 - **Video from any site yt-dlp supports** (YouTube, X, Instagram, TikTok, Dailymotion, Reddit and 1,000+ more). Paste the page link and Lanes **asks for the quality first**: every resolution the site offers, with its size, plus Audio and MP3. Playlists offer “up to 1080p”-style choices for all videos at once.
   - Plain-HTTP formats (most of YouTube) are resolved once per network, because those links are IP-locked, and download over every network at once.
   - Stream-only sites (HLS/DASH) are downloaded by yt-dlp itself over one network.
-  - Separate video and audio are joined with ffmpeg; MP3 is converted with ffmpeg. yt-dlp is installed with one click the first time; ffmpeg installs itself the first time it's needed.
+  - Separate video and audio are joined with ffmpeg; MP3 is converted with ffmpeg. Lanes downloads yt-dlp and ffmpeg by itself in the background shortly after the first start, on Windows, macOS and Linux, so there's nothing to install by hand.
   - YouTube's JavaScript challenges are solved with deno/node if installed, otherwise with Lanes's own executable running as Node.
 - **Torrents** via WebTorrent: magnet links, `.torrent` URLs, `.torrent` files (picker or drag & drop), seed-to-ratio. Unlike Qorvex, torrents persist across restarts.
 
@@ -50,6 +52,9 @@ The builds aren't code-signed yet, so the first launch needs one extra click: Wi
 - **Duplicate detection**: ask, download again, or skip.
 - **Site rules**: send `*.github.com` (for example) to its own folder, category, queue or connection count.
 - **Themes**: Liquid Glass (Windows acrylic backdrop with tinted panes; dialogs and menus get a specular rim and optional refraction), Frost (light frosted glass), Transparent (a truly see-through window with adjustable opacity), Dark, Light, System, and 13 styled themes that change the layout as well as the colours: Minimal (no boxes, just content; follows light/dark mode), Ocean (deep navy, floating panels), Aurora (purple and pink glow), Mint (pastel with floating white cards), Soft (neumorphic raised and pressed-in surfaces), Bubblegum (candy colours, chunky buttons), Brutal (neo-brutalist outlines and hard shadows), Swiss (big type, red and black rules), Paper (a dotted notebook page), Blueprint (white lines on a blueprint grid), Terminal (green phosphor, mono type, scanlines), Synthwave (neon sun and a horizon grid) and Retro (a classic bevelled desktop). Pick an accent colour, window opacity, and a compact list.
+
+  ![Twelve of the styled themes](site/img/4-themes.png)
+
 - A table-style download list (name, size, status, speed, time left, added) with sortable columns, a sidebar with status views, categories and queues, search, multi-select (Ctrl/Shift-click), a right-click menu and keyboard shortcuts.
 
 **Desktop**

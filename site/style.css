@@ -399,6 +399,23 @@ kbd {
 .shot-hero img {
   margin-bottom: -40px;
 }
+.themes-block {
+  margin-top: 96px;
+}
+.themes-block h3 {
+  font-size: 24px;
+}
+.themes-block p {
+  margin-top: 10px;
+  max-width: 720px;
+  color: var(--text-2);
+}
+.themes-block img {
+  margin-top: 28px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-2);
+  box-shadow: var(--shadow);
+}
 
 /* ------------------------------------------------------------ sections */
 .section {
