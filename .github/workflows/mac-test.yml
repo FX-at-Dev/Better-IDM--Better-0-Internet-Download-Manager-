@@ -72,28 +72,56 @@ jobs:
         if: always()
         run: sleep 3; screencapture -x "$T/shots/1-window.png" || true
 
-      - name: ⌘ shortcuts (⌘N, ⌘F) and ⌘ on the setup page
+      - name: ⌘ shortcuts (⌘N adds a link, ⌘F) and ⌘ on the setup page
         id: keys
         continue-on-error: true
         run: |
           osa() { perl -e 'alarm shift; exec @ARGV' 15 osascript "$@"; }
-          osa -e 'tell application id "app.prism.downloadmanager" to activate' || true
-          sleep 1
-          osa -e 'tell application "System Events" to keystroke "n" using command down' || echo "::warning::could not send ⌘N"
+          key() { osa -e "tell application \"System Events\" to $1" || echo "::warning::could not send: $1"; }
+          front() { osa -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null || true; }
+          # keys go to whichever app is in front: wait until that is Lanes, or they land somewhere else
+          to_front() {
+            for i in $(seq 1 20); do
+              osa -e 'tell application id "app.prism.downloadmanager" to activate' >/dev/null 2>&1 || true
+              [ "$(front)" = Lanes ] && return 0
+              sleep 0.5
+            done
+            echo "::error::Lanes never came to the front (in front: $(front))"; return 1
+          }
+          ok=1
+
+          # ⌘N opens New download with the link field focused: type a link, press Enter, and it must get added
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$V/latest.yml"
+          to_front || ok=0
+          key 'keystroke "n" using command down'
           sleep 2
           screencapture -x "$T/shots/k1-cmd-n.png" || true
-          osa -e 'tell application "System Events" to key code 53' || true
+          key "keystroke \"$url\""
+          sleep 5 # the box checks the link before it can be added
+          key 'key code 36' # Enter
+          added=0
+          for i in $(seq 1 30); do
+            jq -e --arg u "$url" 'any(.[]; .url == $u)' "$T/home/jobs.json" >/dev/null 2>&1 && { added=1; break; }
+            sleep 1
+          done
+          if [ $added = 1 ]; then echo "⌘N: the New download box opened and added the typed link"
+          else echo "::error::⌘N: nothing was added (did the New download box open?)"; ok=0; fi
+          key 'key code 53' # Escape, in case the box is still open
+
+          # ⌘F jumps to search (checked on the screenshot: "zoo" should be in the search box)
+          to_front || ok=0
+          key 'keystroke "f" using command down'
           sleep 1
-          osa -e 'tell application "System Events" to keystroke "f" using command down' || echo "::warning::could not send ⌘F"
-          sleep 1
-          osa -e 'tell application "System Events" to keystroke "zoo"' || true
+          key 'keystroke "zoo"'
           sleep 1
           screencapture -x "$T/shots/k2-cmd-f.png" || true
-          osa -e 'tell application "System Events" to key code 53' || true
+          key 'key code 53'
+
           page=$(curl -s http://127.0.0.1:6812/welcome)
           echo "setup page shows: $(echo "$page" | grep -o '⌘[TVC]' | sort -u | xargs)"
-          if echo "$page" | grep -q 'Ctrl'; then echo "::error::the setup page still says Ctrl"; exit 1; fi
-          echo "$page" | grep -q '⌘T'
+          if echo "$page" | grep -q 'Ctrl'; then echo "::error::the setup page still says Ctrl"; ok=0; fi
+          echo "$page" | grep -q '⌘T' || ok=0
+          [ $ok = 1 ]
 
       - name: yt-dlp and ffmpeg install themselves and run
         id: tools
@@ -230,7 +258,7 @@ jobs:
             echo "### Lanes $V, macOS $ARCH ($(sw_vers -productVersion))"
             echo "| Check | Result |"
             echo "|---|---|"
-            echo "| Setup page shows ⌘ (⌘N / ⌘F: see screenshots) | $(r '${{ steps.keys.outcome }}') |"
+            echo "| ⌘N adds a link; setup page shows ⌘ (⌘F: see screenshot) | $(r '${{ steps.keys.outcome }}') |"
             echo "| yt-dlp + ffmpeg install themselves and run | $(r '${{ steps.tools.outcome }}') |"
             echo "| Download a file | $(r '${{ steps.file.outcome }}') |"
             echo "| Download a YouTube video (merge with ffmpeg) | $(r '${{ steps.video.outcome }}') |"
