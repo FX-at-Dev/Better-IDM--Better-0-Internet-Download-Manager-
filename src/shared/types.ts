@@ -147,7 +147,14 @@ export interface SiteRule {
   connections: number; // 0 = default
 }
 
-export type ThemeName = "glass" | "dark" | "light" | "auto";
+export const THEMES = ["glass", "clear", "dark", "light", "auto", "frost", "minimal", "ocean", "aurora", "mint", "soft", "brutal", "terminal", "paper", "synthwave", "blueprint", "retro", "swiss", "bubblegum"] as const;
+/** clear = a truly see-through window; minimal follows the system's light/dark; LIGHT_THEMES are light, the rest dark */
+export type ThemeName = (typeof THEMES)[number];
+export const LIGHT_THEMES: readonly ThemeName[] = ["light", "frost", "mint", "soft", "brutal", "paper", "retro", "swiss", "bubblegum"];
+/** themes that look through to the desktop (Windows acrylic / macOS vibrancy) */
+export const ACRYLIC_THEMES: readonly ThemeName[] = ["glass", "frost"];
+/** themes whose look depends on their own colours, so the accent picker doesn't apply */
+export const FIXED_ACCENT_THEMES: readonly ThemeName[] = ["terminal", "synthwave", "blueprint", "retro", "swiss", "bubblegum"];
 
 export interface Settings {
   downloadDir: string;

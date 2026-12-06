@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AddRequest, AppState, ClipboardOffer, JobView, Settings } from "../shared/types";
+import { LIGHT_THEMES, type AddRequest, type AppState, type ClipboardOffer, type JobView, type Settings } from "../shared/types";
 import { Sidebar, type Filter, type Page } from "./components/Sidebar";
 import { DownloadList } from "./components/DownloadList";
 import { DetailPanel } from "./components/DetailPanel";
@@ -25,8 +25,11 @@ function useAppState(): AppState | null {
 
 function applyTheme(s: Settings) {
   const root = document.documentElement;
-  const theme = s.theme === "auto" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : s.theme;
+  const sysDark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const theme = s.theme === "auto" ? (sysDark ? "dark" : "light") : s.theme;
   root.dataset.theme = theme;
+  // light or dark base under the theme's own colours (Minimal follows the system)
+  root.dataset.scheme = theme === "minimal" ? (sysDark ? "dark" : "light") : LIGHT_THEMES.includes(theme) ? "light" : "dark";
   root.dataset.refraction = s.refraction && theme === "glass" ? "on" : "off";
   root.dataset.compact = s.compact ? "on" : "off";
   root.style.setProperty("--accent", s.accent);
@@ -37,7 +40,8 @@ const linksIn = (text: string) => text.split(/\s+/).filter((u) => /^(https?:\/\/
 
 export function App() {
   const state = useAppState();
-  const [page, setPage] = useState<Page>("downloads");
+  // a theme switch that rebuilds the window reopens it on Settings (#settings)
+  const [page, setPage] = useState<Page>(() => (location.hash === "#settings" ? "settings" : "downloads"));
   const [filter, setFilter] = useState<Filter>({ kind: "status", value: "all" });
   const [query, setQuery] = useState("");
   const [hiddenUpdate, setHiddenUpdate] = useState("");

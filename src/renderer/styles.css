@@ -1,4 +1,4 @@
-/* Lanes — one restrained design system for Dark, Light and Liquid Glass.
+/* Lanes — one restrained design system for Dark, Light, Liquid Glass and Transparent; the styled themes live in themes.css.
    Neutral surfaces, one accent, 1px borders, 4px spacing grid. */
 
 /* ------------------------------------------------------------------ tokens */
@@ -53,7 +53,8 @@
   color-scheme: dark;
 }
 
-:root[data-theme="light"] {
+/* light base, used by Light, Paper and Minimal in light mode */
+:root[data-scheme="light"] {
   --chrome: #f1f2f4;
   --layer: #fbfbfc;
   --card: #ffffff;
@@ -93,6 +94,25 @@
   --overlay: rgba(0, 0, 0, 0.28);
 }
 
+/* Transparent: the window itself is see-through (no blur); --tint sets how much of the desktop shows. */
+:root[data-theme="clear"] {
+  --a: calc(0.1 + var(--tint) * 0.82);
+  --chrome: transparent;
+  --layer: rgba(14, 15, 19, calc(var(--tint) * 0.22));
+  /* cards carry a darker pane of their own so text stays readable over a busy desktop */
+  --card: rgba(18, 19, 24, calc(0.3 + var(--tint) * 0.4));
+  --card-2: rgba(36, 37, 43, calc(0.4 + var(--tint) * 0.4));
+  --field: rgba(0, 0, 0, 0.3);
+  --hover: rgba(255, 255, 255, 0.08);
+  --press: rgba(255, 255, 255, 0.12);
+  --border: rgba(255, 255, 255, 0.13);
+  --border-2: rgba(255, 255, 255, 0.2);
+  --text-2: #b9bcc4;
+  --text-3: #8f939c;
+  --float: #1f2025;
+  --overlay: rgba(0, 0, 0, 0.4);
+}
+
 /* ------------------------------------------------------------------ base */
 
 * {
@@ -111,6 +131,23 @@ html {
 :root[data-theme="glass"] {
   background: rgba(14, 15, 18, calc(0.2 + var(--tint) * 0.45));
 }
+/* never fully clear: pixels with no colour at all would let clicks fall through to the desktop */
+:root[data-theme="clear"] {
+  background: rgba(16, 17, 21, var(--a));
+}
+:root[data-theme="clear"] body {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+/* a see-through window has no system edge, so draw one */
+:root[data-theme="clear"] #root::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+  z-index: 100;
+}
+
 body {
   font: 13px/1.45 var(--font);
   color: var(--text);
@@ -1367,7 +1404,7 @@ button.th:hover {
   box-shadow: var(--shadow);
   animation: rise 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-:root:not([data-theme="glass"]) .modal {
+:root:not([data-theme="glass"]):not([data-theme="clear"]) .modal {
   background: var(--layer);
 }
 .modal-head {
@@ -1777,7 +1814,7 @@ button.th:hover {
   font-size: 12.5px;
   animation: rise 0.18s ease-out;
 }
-:root:not([data-theme="glass"]) .toast {
+:root:not([data-theme="glass"]):not([data-theme="clear"]) .toast {
   background: var(--card-2);
 }
 .toast svg {
@@ -1801,7 +1838,7 @@ button.th:hover {
   overflow: hidden;
   animation: rise 0.2s ease-out;
 }
-:root:not([data-theme="glass"]) .clip-toast {
+:root:not([data-theme="glass"]):not([data-theme="clear"]) .clip-toast {
   background: var(--card-2);
 }
 .clip-icon {
@@ -1933,11 +1970,27 @@ button.th:hover {
   padding: 4px 0 16px;
   color: var(--text-3);
 }
+.theme-group {
+  padding: 6px 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
 .themes {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
   padding-bottom: 14px;
+}
+/* the six basics fit on one row, a little smaller */
+.themes.basics {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+.themes.basics .theme-preview {
+  height: 48px;
 }
 .theme-card {
   display: flex;
@@ -2006,6 +2059,16 @@ button.th:hover {
 .tp-auto i {
   background: rgba(128, 128, 128, 0.35);
 }
+.tp-clear {
+  background:
+    radial-gradient(circle at 78% 30%, #ffd27a 0 9px, transparent 10px),
+    linear-gradient(160deg, #4f86c6 0 45%, #e39a62 45% 62%, #3b6e4f 62%);
+}
+.tp-clear i {
+  background: rgba(16, 17, 21, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+}
+
 .swatches {
   display: flex;
   gap: 8px;
@@ -2299,7 +2362,7 @@ input.text.time {
 input[type="time"]::-webkit-calendar-picker-indicator {
   filter: invert(0.6);
 }
-:root[data-theme="light"] input[type="time"]::-webkit-calendar-picker-indicator {
+:root[data-scheme="light"] input[type="time"]::-webkit-calendar-picker-indicator {
   filter: none;
 }
 .days {

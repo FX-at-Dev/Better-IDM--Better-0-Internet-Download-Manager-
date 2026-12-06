@@ -28,7 +28,7 @@ import { readStoreIds, registerExternalExtensions, storeLinks } from "./stores.j
 import { shutdownTorrents, torrentAvailable } from "./torrent.js";
 import { Updater } from "./updater.js";
 import { BrowserHandoff } from "./handoff.js";
-import type { AddOptions, AddRequest, AppState, ClipboardOffer, CompleteAction, Inspection, JobAction, NetworkConfig, Settings } from "../shared/types.js";
+import { ACRYLIC_THEMES, LIGHT_THEMES, type AddOptions, type AddRequest, type AppState, type ClipboardOffer, type CompleteAction, type Inspection, type JobAction, type NetworkConfig, type Settings } from "../shared/types.js";
 
 const isDev = !!process.env.LANES_DEV;
 const ROOT = path.join(__dirname, "..", "..", "..", "..");
@@ -149,32 +149,77 @@ function icon(name = "icon.png"): Electron.NativeImage {
 
 // ------------------------------------------------------------------ window
 
+const followsSystem = (s: Settings) => s.theme === "auto" || s.theme === "minimal";
+
 function isDarkTheme(s: Settings): boolean {
-  if (s.theme === "light") return false;
-  if (s.theme === "auto") return nativeTheme.shouldUseDarkColors;
+  if (LIGHT_THEMES.includes(s.theme)) return false;
+  if (followsSystem(s)) return nativeTheme.shouldUseDarkColors;
   return true;
 }
+
+/** Windows backdrop under the page: acrylic for Liquid Glass, none for the see-through window, mica otherwise. */
+function materialFor(s: Settings): "acrylic" | "mica" | undefined {
+  if (process.platform !== "win32" || s.theme === "clear") return undefined;
+  return ACRYLIC_THEMES.includes(s.theme) ? "acrylic" : "mica";
+}
+
+/** Whether the current window was created see-through; transparency can only be set when a window is made. */
+let winClear = false;
+let snapStarted = false;
 
 function applyWindowTheme(): void {
   if (!win) return;
   const s = store.settings;
+  nativeTheme.themeSource = followsSystem(s) ? "system" : LIGHT_THEMES.includes(s.theme) ? "light" : "dark";
   const dark = isDarkTheme(s);
-  nativeTheme.themeSource = s.theme === "auto" || s.theme === "glass" ? (s.theme === "glass" ? "dark" : "system") : s.theme;
   if (process.platform === "win32") {
+    const material = materialFor(s);
     try {
-      win.setBackgroundMaterial(s.theme === "glass" ? "acrylic" : "mica");
+      if (material) win.setBackgroundMaterial(material);
     } catch {}
     win.setTitleBarOverlay({ color: "#00000000", symbolColor: dark ? "#e8e8f0" : "#1c1c28", height: 44 });
   } else if (process.platform === "darwin") {
-    win.setVibrancy(s.theme === "glass" ? "under-window" : null);
+    win.setVibrancy(ACRYLIC_THEMES.includes(s.theme) ? "under-window" : null);
   }
 }
 
-function createWindow(show = true): void {
+/** Switching to or from Transparent needs a new window; anything else is restyled in place. */
+function syncWindowTheme(page?: string): void {
+  if (win && winClear !== (store.settings.theme === "clear")) rebuildWindow(page);
+  else applyWindowTheme();
+}
+
+/** Swap in a new window with the same size and place; the old one goes once the new one has painted. */
+function rebuildWindow(page?: string): void {
+  const old = win;
+  if (!old || old.isDestroyed()) return createWindow(true, { page });
+  const bounds = old.getNormalBounds();
+  const maximized = old.isMaximized();
+  const visible = old.isVisible() && !old.isMinimized();
+  win = null;
+  createWindow(false, { bounds, page });
+  const fresh = win as BrowserWindow | null;
+  if (!fresh) return;
+  let swapped = false;
+  const swap = () => {
+    if (swapped) return;
+    swapped = true;
+    if (visible && !fresh.isDestroyed()) {
+      if (maximized) fresh.maximize();
+      fresh.show();
+      fresh.focus();
+    }
+    if (!old.isDestroyed()) old.destroy();
+  };
+  fresh.once("ready-to-show", swap);
+  setTimeout(swap, 4000);
+}
+
+function createWindow(show = true, opts: { bounds?: Electron.Rectangle; page?: string } = {}): void {
   const s = store.settings;
-  win = new BrowserWindow({
-    width: 1320,
-    height: 840,
+  winClear = s.theme === "clear";
+  const w = new BrowserWindow({
+    ...(opts.bounds ?? { width: 1320, height: 840 }),
     minWidth: 980,
     minHeight: 620,
     show: false,
@@ -186,8 +231,9 @@ function createWindow(show = true): void {
       process.platform === "darwin"
         ? undefined
         : { color: "#00000000", symbolColor: isDarkTheme(s) ? "#e8e8f0" : "#1c1c28", height: 44 },
-    backgroundMaterial: process.platform === "win32" ? (s.theme === "glass" ? "acrylic" : "mica") : undefined,
-    vibrancy: process.platform === "darwin" && s.theme === "glass" ? "under-window" : undefined,
+    transparent: winClear,
+    backgroundMaterial: materialFor(s),
+    vibrancy: process.platform === "darwin" && ACRYLIC_THEMES.includes(s.theme) ? "under-window" : undefined,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -196,16 +242,20 @@ function createWindow(show = true): void {
       spellcheck: false,
     },
   });
+  win = w;
   applyWindowTheme();
   win.setMenu(null);
-  if (isDev) win.loadURL("http://localhost:5199");
-  else win.loadFile(path.join(ROOT, "dist", "renderer", "index.html"));
+  // the page to open on (after a theme switch rebuilt the window, Settings stays open)
+  const hash = opts.page ? `#${opts.page}` : "";
+  if (isDev) win.loadURL("http://localhost:5199/" + hash);
+  else win.loadFile(path.join(ROOT, "dist", "renderer", "index.html"), { hash: opts.page });
 
   win.once("ready-to-show", () => {
-    if (show) win?.show();
+    if (show) w.show();
   });
   // dev aid: LANES_SNAP=<dir> runs LANES_SNAP/steps.json ([{name, js, wait}]) and saves a PNG per step
-  if (process.env.LANES_SNAP) {
+  if (process.env.LANES_SNAP && !snapStarted) {
+    snapStarted = true;
     const dir = process.env.LANES_SNAP;
     win.webContents.setBackgroundThrottling(false);
     const size = /^(\d+)x(\d+)$/.exec(process.env.LANES_SNAP_SIZE ?? "");
@@ -214,14 +264,14 @@ function createWindow(show = true): void {
       const steps: { name: string; js?: string; wait?: number }[] = JSON.parse(fs.readFileSync(path.join(dir, "steps.json"), "utf8"));
       for (const st of steps) {
         if (st.js)
-          await win!.webContents
+          await w.webContents
             .executeJavaScript(`(async()=>{try{${st.js}}catch(e){return 'ERR '+e.message}})()`)
             .then((r) => r && console.log("step", st.name, r))
             .catch((e) => console.error("step", st.name, e.message));
         await new Promise((r) => setTimeout(r, st.wait ?? 1500));
-        win!.webContents.invalidate();
+        w.webContents.invalidate();
         await new Promise((r) => setTimeout(r, 120));
-        const img = await win!.webContents.capturePage();
+        const img = await w.webContents.capturePage();
         fs.writeFileSync(path.join(dir, `${st.name}.png`), img.toPNG());
       }
       fs.writeFileSync(path.join(dir, "done"), "1");
@@ -231,10 +281,12 @@ function createWindow(show = true): void {
   win.on("close", (e) => {
     if (!quitting && store.settings.closeToTray) {
       e.preventDefault();
-      win?.hide();
+      w.hide();
     }
   });
-  win.on("closed", () => (win = null));
+  win.on("closed", () => {
+    if (win === w) win = null;
+  });
   // keep navigation inside the app; open external links in the browser
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
@@ -576,7 +628,7 @@ function registerIpc(): void {
   ipcMain.handle("setSettings", async (_e, patch: Partial<Settings>) => {
     const before = store.settings;
     const s = store.update(patch);
-    if (s.theme !== before.theme) applyWindowTheme();
+    if (s.theme !== before.theme) setTimeout(() => syncWindowTheme("settings"), 0);
     if (s.autoStart !== before.autoStart) applyAutoStart(s.autoStart);
     if (s.autoUpdate !== before.autoUpdate) updater.settingChanged(s.autoUpdate);
     if (s.apiPort !== before.apiPort) await restartApi();
@@ -595,7 +647,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("resetSettings", () => {
     const s = store.reset();
-    applyWindowTheme();
+    setTimeout(() => syncWindowTheme("settings"), 0);
     pushState();
     return s;
   });

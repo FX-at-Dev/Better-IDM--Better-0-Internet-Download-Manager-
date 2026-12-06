@@ -1,5 +1,38 @@
 import type { AppState, Category, HashAlgo, Settings, SiteRule, ThemeName } from "../../shared/types";
-import { CATEGORIES } from "../../shared/types";
+import { CATEGORIES, FIXED_ACCENT_THEMES } from "../../shared/types";
+
+/** The picker: plain looks first, then themes that restyle the whole window. */
+const THEME_GROUPS: { title: string; themes: [ThemeName, string, string][] }[] = [
+  {
+    title: "Basics",
+    themes: [
+      ["glass", "Liquid Glass", "Frosted, blurs your desktop"],
+      ["frost", "Frost", "Light frosted glass"],
+      ["clear", "Transparent", "See right through the window"],
+      ["dark", "Dark", "Solid dark"],
+      ["light", "Light", "Solid light"],
+      ["auto", "System", "Dark or light with Windows"],
+    ],
+  },
+  {
+    title: "Styled",
+    themes: [
+      ["minimal", "Minimal", "Just the content, no boxes"],
+      ["ocean", "Ocean", "Deep navy with a blue glow"],
+      ["aurora", "Aurora", "Night sky in purple and pink"],
+      ["mint", "Mint", "Pastel, with floating white cards"],
+      ["soft", "Soft", "Raised and pressed-in surfaces"],
+      ["bubblegum", "Bubblegum", "Candy colours, chunky buttons"],
+      ["brutal", "Brutal", "Bold outlines, hard shadows"],
+      ["swiss", "Swiss", "Big type, red and black"],
+      ["paper", "Paper", "A dotted notebook page"],
+      ["blueprint", "Blueprint", "White lines on a blueprint"],
+      ["terminal", "Terminal", "Green phosphor, mono type"],
+      ["synthwave", "Synthwave", "Neon sun and an endless grid"],
+      ["retro", "Retro", "A classic bevelled desktop"],
+    ],
+  },
+];
 import { CATEGORY_LABEL } from "../lib/format";
 import { Icon } from "./Icon";
 import { Btn, NumberInput, Row, Section, Select, Slider, TextInput, Toggle } from "./ui";
@@ -23,15 +56,11 @@ export function SettingsView({ state, toast }: { state: AppState; toast: (m: str
       </div>
 
       <Section title="Appearance" icon="palette">
-        <div className="themes">
-          {(
-            [
-              ["glass", "Liquid Glass", "Translucent, shows your desktop"],
-              ["dark", "Dark", "Solid dark"],
-              ["light", "Light", "Solid light"],
-              ["auto", "System", "Follows Windows"],
-            ] as [ThemeName, string, string][]
-          ).map(([id, name, desc]) => (
+        {THEME_GROUPS.map((group) => (
+        <div key={group.title}>
+        <div className="theme-group">{group.title}</div>
+        <div className={`themes ${group.title === "Basics" ? "basics" : ""}`}>
+          {group.themes.map(([id, name, desc]) => (
             <button key={id} className={`theme-card ${s.theme === id ? "on" : ""}`} onClick={() => set({ theme: id })}>
               <div className={`theme-preview tp-${id}`}>
                 <i />
@@ -43,7 +72,9 @@ export function SettingsView({ state, toast }: { state: AppState; toast: (m: str
             </button>
           ))}
         </div>
-        <Row title="Accent colour">
+        </div>
+        ))}
+        <Row title="Accent colour" help={FIXED_ACCENT_THEMES.includes(s.theme) ? "This theme uses its own colours." : undefined}>
           <div className="swatches">
             {ACCENTS.map((c) => (
               <button key={c} className={`swatch ${s.accent === c ? "on" : ""}`} style={{ background: c }} onClick={() => set({ accent: c })} aria-label={c} />
@@ -54,19 +85,19 @@ export function SettingsView({ state, toast }: { state: AppState; toast: (m: str
             </label>
           </div>
         </Row>
+        {(s.theme === "glass" || s.theme === "frost" || s.theme === "clear") && (
+          <Row title={s.theme === "clear" ? "Window opacity" : "Glass opacity"} help="How much of your desktop shows through the window.">
+            <div className="slider-wrap">
+              <span className="muted small">Clear</span>
+              <Slider value={s.glassTint} onChange={(v) => set({ glassTint: v })} />
+              <span className="muted small">Solid</span>
+            </div>
+          </Row>
+        )}
         {s.theme === "glass" && (
-          <>
-            <Row title="Glass opacity" help="How much of your desktop shows through the window.">
-              <div className="slider-wrap">
-                <span className="muted small">Clear</span>
-                <Slider value={s.glassTint} onChange={(v) => set({ glassTint: v })} />
-                <span className="muted small">Solid</span>
-              </div>
-            </Row>
-            <Row title="Liquid refraction" help="Dialogs and menus bend what's behind them, like real glass.">
-              <Toggle checked={s.refraction} onChange={(v) => set({ refraction: v })} />
-            </Row>
-          </>
+          <Row title="Liquid refraction" help="Dialogs and menus bend what's behind them, like real glass.">
+            <Toggle checked={s.refraction} onChange={(v) => set({ refraction: v })} />
+          </Row>
         )}
         <Row title="Compact list" help="Shorter rows, more downloads on screen.">
           <Toggle checked={s.compact} onChange={(v) => set({ compact: v })} />

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import type { QueueDef, Settings } from "../shared/types.js";
+import { THEMES, type QueueDef, type Settings } from "../shared/types.js";
 
 export const MAIN_QUEUE: QueueDef = {
   id: "main",
@@ -98,7 +98,7 @@ export function sanitizeSettings(base: Settings, patch: Partial<Settings>): Sett
   s.interceptMinMB = clamp(s.interceptMinMB, 0, 100000, 0);
   s.glassTint = clamp(s.glassTint, 0, 100, d.glassTint);
   s.seedRatio = Math.max(0, Math.min(100, Number(s.seedRatio) || 0));
-  if (!["glass", "dark", "light", "auto"].includes(s.theme)) s.theme = d.theme;
+  if (!(THEMES as readonly string[]).includes(s.theme)) s.theme = d.theme;
   if (!["ask", "rename", "skip", "overwrite"].includes(s.duplicateAction)) s.duplicateAction = d.duplicateAction;
   if (!["rename", "overwrite"].includes(s.existingFileAction)) s.existingFileAction = d.existingFileAction;
   if (!["sha256", "sha1", "md5", "sha512"].includes(s.hashAlgo)) s.hashAlgo = d.hashAlgo;
