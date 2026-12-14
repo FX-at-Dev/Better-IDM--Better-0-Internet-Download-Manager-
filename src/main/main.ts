@@ -24,11 +24,14 @@ import { startApi } from "./api.js";
 import { categoryOf, filenameFromUrl, isMediaSite, looksDownloadable, pickFilename } from "./naming.js";
 import { probe } from "./http.js";
 import { DirectFileError, probeMedia } from "./media.js";
+import { CloudError, cloudHost, isFolder, readCloudDetails, resolveCloud } from "./cloud.js";
+import { readMediaDetails } from "./mediainfo.js";
+import { explainMediaError, friendlyError } from "./errors.js";
 import { readStoreIds, registerExternalExtensions, storeLinks } from "./stores.js";
 import { shutdownTorrents, torrentAvailable } from "./torrent.js";
 import { Updater } from "./updater.js";
 import { BrowserHandoff } from "./handoff.js";
-import { ACRYLIC_THEMES, LIGHT_THEMES, type AddOptions, type AddRequest, type AppState, type ClipboardOffer, type CompleteAction, type Inspection, type JobAction, type NetworkConfig, type Settings } from "../shared/types.js";
+import { ACRYLIC_THEMES, LIGHT_THEMES, type AddOptions, type AddRequest, type AppState, type ClipboardOffer, type CompleteAction, type Inspection, type JobAction, type MediaDetails, type NetworkConfig, type Settings } from "../shared/types.js";
 
 const isDev = !!process.env.LANES_DEV;
 const ROOT = path.join(__dirname, "..", "..", "..", "..");
@@ -502,6 +505,12 @@ async function inspect(url: string, h: { cookie?: string; referer?: string; ua?:
   if (h.cookie) headers.Cookie = h.cookie;
   if (h.referer) headers.Referer = h.referer;
   if (h.ua || store.settings.userAgent) headers["User-Agent"] = h.ua || store.settings.userAgent;
+  const host = cloudHost(url);
+  if (host) {
+    const r = await inspectCloud(url, host, headers);
+    if (r.kind !== "error") inspectCache.set(url, { at: Date.now(), r });
+    return r;
+  }
   let page = isMediaSite(url);
   let httpError = "";
   if (!page) {
@@ -533,28 +542,73 @@ async function inspect(url: string, h: { cookie?: string; referer?: string; ua?:
       const name = pickFilename({ url: e.url });
       return { kind: "file", url: e.url, name, size: -1, type: "", resumable: false, category: categoryOf(name) };
     }
-    const msg = (e as Error).message || "";
-    if (/unsupported url|no video|no media|unable to extract|no suitable/i.test(msg))
-      return { kind: "error", message: httpError || "No video or downloadable file was found at this link.", canDownloadAnyway: true };
-    if (/sign in|log(ged)?[- ]?in|cookies|private|members|age/i.test(msg))
-      return { kind: "error", message: "This video needs you to be signed in. Turn on “Use cookies from browser” in Settings → Video sites, then try again." };
-    return { kind: "error", message: friendlyError(msg) || "Could not read this link", canDownloadAnyway: true };
+    const why = explainMediaError((e as Error).message || "", { cookiesFrom: store.settings.cookiesFromBrowser, site: siteName(url), httpError });
+    return { kind: "error", message: why.message, canDownloadAnyway: why.kind !== "sign-in" && why.kind !== "cookies" };
   }
 }
 
+/** A Mega / Google Drive / Dropbox… share link: find the file (or the folder's files) behind it. */
+async function inspectCloud(url: string, host: string, headers: Record<string, string>): Promise<Inspection> {
+  const signal = AbortSignal.timeout(30_000);
+  try {
+    const c = await resolveCloud(url, { headers, signal });
+    if (isFolder(c)) return { kind: "folder", host: c.host, name: c.name, files: c.files };
+    // ask the file's server too: it knows whether it can resume, and the size / name when the service didn't say
+    const p = await probe(c.url, { headers: { ...headers, ...c.headers }, signal }).catch(() => null);
+    if (p && /text\/html/i.test(p.contentType ?? "") && !c.mega)
+      return { kind: "error", message: `${host} sent a web page instead of the file. The link may need a sign-in, or the file was removed.` };
+    const name = c.name || pickFilename({ disposition: p?.disposition, url: p?.finalUrl ?? c.url, contentType: p?.contentType });
+    return {
+      kind: "file",
+      url,
+      name,
+      size: c.size >= 0 ? c.size : (p?.size ?? -1),
+      type: c.mega ? "" : (p?.contentType ?? ""),
+      resumable: !!p?.ranges,
+      category: categoryOf(name),
+      host: c.host,
+      encrypted: !!c.mega,
+    };
+  } catch (e) {
+    const msg = (e as Error).message || "";
+    return { kind: "error", message: e instanceof CloudError ? msg : friendlyError(msg) || `Couldn't read this ${host} link.` };
+  }
+}
+
+const detailsCache = new Map<string, { at: number; d: MediaDetails | null }>();
+
+/** Duration, resolution and codecs of an audio/video link, for the New download dialog. */
+async function mediaDetails(url: string, h: { cookie?: string; referer?: string; ua?: string } = {}): Promise<MediaDetails | null> {
+  const ffmpeg = tools.ffmpeg;
+  if (!ffmpeg || !/^https?:\/\//i.test(url)) return null;
+  const hit = detailsCache.get(url);
+  if (hit && Date.now() - hit.at < 600_000) return hit.d;
+  const headers: Record<string, string> = {};
+  if (h.cookie) headers.Cookie = h.cookie;
+  if (h.referer) headers.Referer = h.referer;
+  if (h.ua || store.settings.userAgent) headers["User-Agent"] = h.ua || store.settings.userAgent;
+  let d: MediaDetails | null = null;
+  try {
+    if (cloudHost(url)) {
+      const c = await resolveCloud(url, { headers });
+      if (!isFolder(c)) d = await readCloudDetails(ffmpeg, { ...c, headers: { ...headers, ...c.headers } });
+    } else d = await readMediaDetails(ffmpeg, url, { headers });
+  } catch {
+    d = null;
+  }
+  detailsCache.set(url, { at: Date.now(), d });
+  return d;
+}
+
 /** Turn yt-dlp / socket errors into one readable sentence. */
-function friendlyError(msg: string): string {
-  if (/failed to establish|unreachable|getaddrinfo|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|timed out|10051|10060|10065/i.test(msg))
-    return "Couldn't reach the site. Check your internet connection and try again.";
-  if (/HTTP Error 404|HTTP 404|not found/i.test(msg)) return "The page or file wasn't found (404).";
-  if (/HTTP Error 403|HTTP 403|forbidden/i.test(msg)) return "The site refused the request (403).";
-  if (/HTTP Error 429|too many requests/i.test(msg)) return "The site is rate-limiting requests. Wait a minute and try again.";
-  const clean = msg
-    .replace(/^\[[^\]]+\]\s*[\w-]+:\s*/, "")
-    .replace(/\s*\(caused by[\s\S]*$/i, "")
-    .replace(/;?\s*please report this issue[\s\S]*$/i, "")
-    .trim();
-  return clean.length > 220 ? clean.slice(0, 217) + "…" : clean;
+/** "Instagram", "YouTube"…: the site's name for messages, from its address. */
+function siteName(u: string): string {
+  const h = hostOf(u).replace(/^(m|mobile)\./, "");
+  const known: Record<string, string> = { "youtu.be": "YouTube", "x.com": "X", "twitter.com": "X", "fb.watch": "Facebook" };
+  if (known[h]) return known[h];
+  const base = h.split(".").slice(-2, -1)[0] ?? "";
+  const names: Record<string, string> = { youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok", vimeo: "Vimeo", reddit: "Reddit", twitch: "Twitch", dailymotion: "Dailymotion" };
+  return names[base] ?? "";
 }
 
 function hostOf(u: string): string {
@@ -609,6 +663,7 @@ function handleArgv(argv: string[]): void {
 function registerIpc(): void {
   ipcMain.handle("state", () => state());
   ipcMain.handle("inspect", (_e, url: string, h?: { cookie?: string; referer?: string; ua?: string }) => inspect(url, h ?? {}));
+  ipcMain.handle("media-details", (_e, url: string, h?: { cookie?: string; referer?: string; ua?: string }) => mediaDetails(url, h ?? {}));
   ipcMain.handle("add", (_e, o: AddOptions) => {
     const r = manager.add({ ...o, source: "ui" });
     pushState();

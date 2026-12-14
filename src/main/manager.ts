@@ -1,3 +1,4 @@
+import { explainMediaError } from "./errors.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -6,6 +7,8 @@ import { NoNetworkError, RangesIgnoredError, SegmentedDownload, summarizeSegment
 import { SpeedMeter, TokenBucket } from "./throttle.js";
 import { categoryOf, hostMatches, isMediaSite, pickFilename, sanitize, uniquePath } from "./naming.js";
 import { algoForDigest, hashFile, normalizeDigest } from "./checksum.js";
+import { CloudError, cloudHost, isFolder, megaDecrypt, readCloudDetails, resolveCloud, type CloudFile } from "./cloud.js";
+import { readMediaDetails } from "./mediainfo.js";
 import { DirectFileError, downloadNative, formatSelector, mergeParts, resolveMedia, StreamOnlyError, toMp3 } from "./media.js";
 import { addTorrent, type TorrentHandle } from "./torrent.js";
 import { readJson, writeJsonAtomic, type SettingsStore } from "./store.js";
@@ -22,6 +25,7 @@ import type {
   JobKind,
   JobStatus,
   JobView,
+  MediaDetails,
   QueueDef,
   Totals,
 } from "../shared/types.js";
@@ -81,6 +85,10 @@ export interface JobRecord {
     partIndex: number;
   };
   torrent?: { magnet?: string; file?: string; infoHash?: string; uploaded: number };
+  /** duration, resolution, codecs… of an audio or video file */
+  details?: MediaDetails;
+  /** the cloud service of a share link ("Mega"…) */
+  host?: string;
   order: number;
 }
 
@@ -256,6 +264,8 @@ export class Manager {
       connections: opts.connections || rule?.connections || 0,
       createdAt: Date.now(),
       checksum,
+      details: opts.details,
+      host: cloudHost(url) ?? undefined,
       order: this.maxOrder() + 1,
     };
     if (kind === "media") {
@@ -375,7 +385,8 @@ export class Manager {
           return;
         }
         job.status = "failed";
-        job.error = e?.message || String(e);
+        const msg = e?.message || String(e);
+        job.error = job.kind === "media" ? explainMediaError(msg, { cookiesFrom: this.s.cookiesFromBrowser }).message : msg;
         this.hooks.onFinished?.(job, false);
       })
       .finally(() => {
@@ -443,12 +454,30 @@ export class Manager {
     const signal = rt.ctrl.signal;
     const usable = this.nets.usable();
     if (!usable.length) throw new NoNetworkError();
-    const p = await this.probeAny(job.url, usable, job.headers, signal);
+    // a cloud share link (Mega, Google Drive…): find the file behind it; those links expire, so do it on every start
+    let cloud: CloudFile | undefined;
+    if (cloudHost(job.url)) {
+      job.note = `Opening the ${cloudHost(job.url)} link…`;
+      this.touch();
+      try {
+        const c = await resolveCloud(job.url, { headers: job.headers, signal });
+        if (isFolder(c)) throw new CloudError("This is a folder link: paste it in New download to add its files.");
+        cloud = c;
+      } finally {
+        job.note = undefined;
+      }
+      job.host = cloud.host;
+    }
+    const url = cloud?.url ?? job.url;
+    const headers = cloud ? { ...job.headers, ...cloud.headers } : job.headers;
+    const p = await this.probeAny(url, usable, headers, signal);
+    if (cloud && !cloud.mega && /text\/html/i.test(p.contentType ?? "")) throw new CloudError(`${cloud.host} sent a web page instead of the file. The link may need a sign-in, or the file was removed.`);
+    if (cloud && cloud.size >= 0) p.size = cloud.size;
     if (job.probed && job.downloaded > 0) {
       const changed =
         (job.size >= 0 && p.size >= 0 && p.size !== job.size) ||
-        (job.etag && p.etag && job.etag !== p.etag) ||
-        (job.lastModified && p.lastModified && job.lastModified !== p.lastModified);
+        (!cloud && job.etag && p.etag && job.etag !== p.etag) ||
+        (!cloud && job.lastModified && p.lastModified && job.lastModified !== p.lastModified);
       if (changed) throw new Error("The file changed on the server since this download started — use Restart to download it again");
     }
     if (!job.probed) {
@@ -457,10 +486,10 @@ export class Manager {
       job.etag = p.etag;
       job.lastModified = p.lastModified;
       job.filename = pickFilename({
-        explicit: job.explicitName ? job.filename : undefined,
+        explicit: job.explicitName ? job.filename : cloud?.name,
         disposition: p.disposition,
         url: p.finalUrl,
-        contentType: p.contentType,
+        contentType: cloud?.mega ? undefined : p.contentType,
       });
       this.assignPath(job);
       job.probed = true;
@@ -475,10 +504,11 @@ export class Manager {
     fs.mkdirSync(job.dir, { recursive: true });
     job.status = "downloading";
     this.touch();
+    this.readDetails(job, cloud, p.finalUrl, headers);
     const seg = new SegmentedDownload({
       ...this.segmentedOpts(),
       url: p.finalUrl,
-      headers: job.headers,
+      headers,
       file: job.path + PART,
       size: job.size,
       ranges: job.ranges,
@@ -503,7 +533,36 @@ export class Manager {
     }
     job.size = seg.size;
     job.downloaded = seg.downloaded;
+    if (cloud?.mega) {
+      // Mega sends the file encrypted with the key from the link: decrypt it into place
+      job.status = "merging";
+      job.note = "Decrypting…";
+      this.touch();
+      const plain = job.path + ".lanes-dec";
+      try {
+        await megaDecrypt(job.path + PART, plain, cloud.mega, (done) => (job.downloaded = done));
+      } finally {
+        job.note = undefined;
+      }
+      await fs.promises.rm(job.path + PART, { force: true });
+      return this.finalize(job, plain);
+    }
     await this.finalize(job, job.path + PART);
+  }
+
+  /** Read an audio/video file's duration, resolution and codecs in the background while it downloads. */
+  private readDetails(job: JobRecord, cloud: CloudFile | undefined, url: string, headers: Record<string, string>): void {
+    const ffmpeg = this.tools.ffmpeg;
+    if (job.details || !ffmpeg || (job.category !== "video" && job.category !== "audio")) return;
+    const read = cloud ? readCloudDetails(ffmpeg, { ...cloud, url, headers }) : readMediaDetails(ffmpeg, url, { headers });
+    void read
+      .then((d) => {
+        if (d && !job.details) {
+          job.details = d;
+          this.touch();
+        }
+      })
+      .catch(() => {});
   }
 
   /**
@@ -1055,6 +1114,8 @@ export class Manager {
             thumbnail: job.media.thumbnail,
           }
         : undefined,
+      details: job.details,
+      host: job.host,
       torrent: job.torrent
         ? {
             infoHash: job.torrent.infoHash,

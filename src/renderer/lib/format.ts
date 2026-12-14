@@ -1,4 +1,4 @@
-import type { Category, JobStatus, JobView } from "../../shared/types";
+import type { Category, JobStatus, JobView, MediaDetails } from "../../shared/types";
 
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
@@ -103,3 +103,31 @@ export function extOf(name: string): string {
 }
 
 export const isActive = (s: JobStatus) => s === "downloading" || s === "probing" || s === "merging" || s === "seeding" || s === "verifying";
+
+/** "1080p" for 1920×1080, "4K" for 3840×2160… from the shorter side, so portrait videos read right too. */
+export function resolutionName(w?: number, h?: number): string {
+  if (!w || !h) return "";
+  const p = Math.min(w, h);
+  if (p >= 2000) return p >= 4000 ? "8K" : "4K";
+  if (p >= 1400) return "1440p";
+  for (const n of [1080, 720, 576, 480, 360, 240, 144]) if (p >= n * 0.9) return `${n}p`;
+  return `${p}p`;
+}
+
+/** Media details as short labelled facts, for the New download dialog and the details panel. */
+export function detailRows(d: MediaDetails): [string, string][] {
+  const rows: [string, string][] = [];
+  if (d.duration) rows.push(["Length", duration(d.duration)]);
+  if (d.width && d.height) {
+    const name = resolutionName(d.width, d.height);
+    rows.push(["Quality", `${name} · ${d.width}×${d.height}${d.fps ? ` · ${Number.isInteger(d.fps) ? d.fps : d.fps.toFixed(2)} fps` : ""}`]);
+  } else if (d.quality) rows.push(["Quality", d.quality]);
+  if (d.videoCodec) rows.push(["Video", d.videoCodec]);
+  if (d.audioCodec) {
+    const bits = [d.audioCodec, d.channels, d.sampleRate ? `${(d.sampleRate / 1000).toFixed(d.sampleRate % 1000 ? 1 : 0)} kHz` : "", d.audioBitrate ? `${d.audioBitrate} kb/s` : ""];
+    rows.push(["Audio", bits.filter(Boolean).join(" · ") + (d.audioTracks && d.audioTracks > 1 ? ` (${d.audioTracks} tracks)` : "")]);
+  }
+  if (d.bitrate) rows.push(["Bitrate", d.bitrate >= 1000 ? `${(d.bitrate / 1000).toFixed(1)} Mb/s` : `${d.bitrate} kb/s`]);
+  if (d.subtitles) rows.push(["Subtitles", `${d.subtitles} track${d.subtitles > 1 ? "s" : ""}`]);
+  return rows;
+}

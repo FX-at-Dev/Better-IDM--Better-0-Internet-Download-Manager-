@@ -24,6 +24,7 @@ const api: LanesApi = {
     };
   },
   inspect: (url, headers) => ipcRenderer.invoke("inspect", url, headers),
+  mediaDetails: (url, headers) => ipcRenderer.invoke("media-details", url, headers),
   add: (o) => ipcRenderer.invoke("add", o),
   addTorrentFile: (p, o) => ipcRenderer.invoke("addTorrentFile", p, o),
   action: (ids, a, arg) => ipcRenderer.invoke("action", ids, a, arg),

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AddRequest, AddResult, AppState, Category, HashAlgo, Inspection, MediaInfo, MediaOption } from "../../shared/types";
+import type { AddRequest, AddResult, AppState, Category, HashAlgo, Inspection, MediaDetails, MediaInfo, MediaOption } from "../../shared/types";
 import { CATEGORY_FOLDER } from "../../shared/types";
-import { bytes, duration } from "../lib/format";
+import { bytes, detailRows, duration } from "../lib/format";
 import { FileIcon } from "./DownloadList";
 import { Icon } from "./Icon";
 import { Btn, Select, Toggle } from "./ui";
@@ -19,6 +19,7 @@ function pickDefault(options: MediaOption[], pref: string): MediaOption | undefi
 }
 
 type Probe = { url: string; loading: boolean; result?: Inspection };
+type Details = { url: string; loading: boolean; d?: MediaDetails | null };
 
 export function AddDialog({
   state,
@@ -46,6 +47,8 @@ export function AddDialog({
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<AddResult | null>(null);
+  const [details, setDetails] = useState<Details | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const input = useRef<HTMLTextAreaElement>(null);
   const headers = { cookie: request.cookie, referer: request.referer, ua: request.ua };
 
@@ -107,13 +110,23 @@ export function AddDialog({
   const option = media?.options.find((o) => o.id === choice);
   useEffect(() => {
     if (r?.kind === "file" && !request.filename) setFilename(r.name);
+    if (r?.kind === "folder") setPicked(new Set(r.files.map((f) => f.url)));
+    // audio / video: read its length, resolution and codecs (ffmpeg reads only the start of the file)
+    const url = probe?.url;
+    if (r?.kind === "file" && url && (r.category === "video" || r.category === "audio" || /^(video|audio)\//i.test(r.type))) {
+      setDetails({ url, loading: true });
+      api
+        .mediaDetails(url, headers)
+        .then((d) => setDetails((cur) => (cur?.url === url ? { url, loading: false, d } : cur)))
+        .catch(() => setDetails((cur) => (cur?.url === url ? { url, loading: false, d: null } : cur)));
+    } else setDetails(null);
   }, [r]);
 
   const waiting = !!single && (!probe || probe.loading || probe.url !== single);
   const blocked = !!single && !waiting && !asFile && (r?.kind === "needs-ytdlp" || (r?.kind === "error" && !r.canDownloadAnyway) || (r?.kind === "media" && !option));
   // a file caught from the browser (or a link Lanes can't read) can go back to the browser
   const inBrowser = !!single && /^https?:/i.test(single) && !media?.playlist && (request.source === "extension" || r?.kind === "error");
-  const canSubmit = valid.length > 0 && !busy && !waiting && !blocked && !(r?.kind === "error" && !asFile && single);
+  const canSubmit = valid.length > 0 && !busy && !waiting && !blocked && !(r?.kind === "error" && !asFile && single) && !(r?.kind === "folder" && !picked.size);
 
   const submit = async (allowDuplicates = false) => {
     if (!canSubmit && !allowDuplicates) return;
@@ -141,13 +154,24 @@ export function AddDialog({
         convert: option.convert,
       };
       if (media.playlist) res = await api.add({ urls: media.playlist.entries, format: fmt, ...common, checksum: undefined });
-      else res = await api.add({ urls: [media.url], format: { ...fmt, size: option.size, title: media.title, thumbnail: media.thumbnail }, filename: filename.trim() || undefined, ...common });
+      else
+        res = await api.add({
+          urls: [media.url],
+          format: { ...fmt, size: option.size, title: media.title, thumbnail: media.thumbnail },
+          filename: filename.trim() || undefined,
+          details: { duration: media.duration, quality: option.label, height: option.height || undefined },
+          ...common,
+        });
+    } else if (r?.kind === "folder" && single) {
+      // a shared folder: one download per chosen file
+      res = await api.add({ urls: r.files.filter((f) => picked.has(f.url)).map((f) => f.url), ...common, checksum: undefined });
     } else {
       res = await api.add({
         urls: valid,
         media: asFile ? false : request.media,
         quality: s.defaultQuality,
         filename: single && filename.trim() ? filename.trim() : undefined,
+        details: single && details?.url === single && details.d ? details.d : undefined,
         ...common,
       });
     }
@@ -240,7 +264,21 @@ export function AddDialog({
             </button>
           </div>
 
-          {single && <Preview probe={probe} single={single} state={state} asFile={asFile} setAsFile={setAsFile} choice={choice} setChoice={setChoice} retry={() => inspect(single)} />}
+          {single && (
+            <Preview
+              probe={probe}
+              single={single}
+              state={state}
+              asFile={asFile}
+              setAsFile={setAsFile}
+              choice={choice}
+              setChoice={setChoice}
+              retry={() => inspect(single)}
+              details={details?.url === single ? details : null}
+              picked={picked}
+              setPicked={setPicked}
+            />
+          )}
 
           {result && (result.duplicates.length > 0 || result.errors.length > 0) && (
             <div className="callout warn">
@@ -365,6 +403,9 @@ function Preview({
   choice,
   setChoice,
   retry,
+  details,
+  picked,
+  setPicked,
 }: {
   probe: Probe | null;
   single: string;
@@ -374,6 +415,9 @@ function Preview({
   choice: string;
   setChoice: (id: string) => void;
   retry: () => void;
+  details: Details | null;
+  picked: Set<string>;
+  setPicked: (s: Set<string>) => void;
 }) {
   if (!probe || probe.loading || probe.url !== single)
     return (
@@ -404,20 +448,65 @@ function Preview({
   switch (r.kind) {
     case "file":
       return (
-        <div className="preview">
-          <FileIcon category={r.category} size={40} />
-          <div className="preview-text">
-            <b title={r.name}>{r.name}</b>
-            <span className="muted">
-              {r.size > 0 ? bytes(r.size) : "Unknown size"}
-              {r.type && ` · ${r.type.split(";")[0]}`}
+        <div className="preview-stack">
+          <div className="preview">
+            <FileIcon category={r.category} size={40} />
+            <div className="preview-text">
+              <b title={r.name}>{r.name}</b>
+              <span className="muted">
+                {r.size > 0 ? bytes(r.size) : "Unknown size"}
+                {r.host ? ` · from ${r.host}` : r.type && ` · ${r.type.split(";")[0]}`}
+                {r.encrypted && " · encrypted, Lanes decrypts it when it's done"}
+              </span>
+            </div>
+            <span className={`tag ${r.resumable ? "ok" : ""}`} title={r.resumable ? "The server supports resuming and multi-connection downloads" : "The server sends the file in one piece"}>
+              {r.resumable ? "Resumable" : "Single connection"}
             </span>
           </div>
-          <span className={`tag ${r.resumable ? "ok" : ""}`} title={r.resumable ? "The server supports resuming and multi-connection downloads" : "The server sends the file in one piece"}>
-            {r.resumable ? "Resumable" : "Single connection"}
-          </span>
+          {details && <MediaFacts details={details} hasFfmpeg={!!state.tools.ffmpeg} />}
         </div>
       );
+    case "folder": {
+      const total = r.files.reduce((n, f) => n + Math.max(0, f.size), 0);
+      const all = picked.size === r.files.length;
+      return (
+        <div className="preview-stack">
+          <div className="preview">
+            <FileIcon category="archives" size={40} />
+            <div className="preview-text">
+              <b title={r.name}>{r.name}</b>
+              <span className="muted">
+                {r.host} folder · {r.files.length} file{r.files.length === 1 ? "" : "s"}
+                {total > 0 && ` · ${bytes(total)}`}
+              </span>
+            </div>
+            <Btn small onClick={() => setPicked(all ? new Set() : new Set(r.files.map((f) => f.url)))}>
+              {all ? "Select none" : "Select all"}
+            </Btn>
+          </div>
+          <div className="folder-files">
+            {r.files.map((f) => (
+              <label key={f.url} className="folder-file">
+                <input
+                  type="checkbox"
+                  checked={picked.has(f.url)}
+                  onChange={(e) => {
+                    const next = new Set(picked);
+                    if (e.target.checked) next.add(f.url);
+                    else next.delete(f.url);
+                    setPicked(next);
+                  }}
+                />
+                <span className="name" title={f.name}>
+                  {f.name}
+                </span>
+                <span className="muted num">{f.size >= 0 ? bytes(f.size) : ""}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      );
+    }
     case "torrent":
       return (
         <div className="preview">
@@ -519,5 +608,31 @@ function QualityPicker({ info, state, choice, setChoice }: { info: MediaInfo; st
         </div>
       )}
     </div>
+  );
+}
+
+/** Length, resolution, codecs… of an audio or video file, read by ffmpeg from the start of the file. */
+function MediaFacts({ details, hasFfmpeg }: { details: Details; hasFfmpeg: boolean }) {
+  if (details.loading)
+    return (
+      <div className="media-facts muted">
+        <span className="spin">
+          <Icon name="spinner" size={14} stroke={2} />
+        </span>
+        Reading length and quality…
+      </div>
+    );
+  const rows = details.d ? detailRows(details.d) : [];
+  if (!rows.length)
+    return <div className="media-facts muted">{hasFfmpeg ? "Length and quality couldn't be read from this file." : "Length and quality show up once Lanes has installed ffmpeg."}</div>;
+  return (
+    <dl className="media-facts">
+      {rows.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }

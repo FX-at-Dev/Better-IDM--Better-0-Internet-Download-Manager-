@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type { AppState, HashAlgo, JobView } from "../../shared/types";
-import { ago, bytes, CATEGORY_LABEL, eta, isActive, percent, speed, STATUS_LABEL } from "../lib/format";
+import { ago, bytes, CATEGORY_LABEL, detailRows, eta, isActive, percent, speed, STATUS_LABEL } from "../lib/format";
 import { AreaChart, ChunkMap, SegmentBar } from "./Charts";
 import { FileIcon } from "./DownloadList";
 import { Icon } from "./Icon";
@@ -179,6 +179,22 @@ export function DetailPanel({ job: j, state, colors, onClose }: { job: JobView; 
           </div>
         )}
 
+        {j.details && detailRows(j.details).length > 0 && (
+          <div className="block">
+            <div className="block-head">
+              <h4>Media</h4>
+            </div>
+            <dl className="facts">
+              {detailRows(j.details).map(([k, v]) => (
+                <Fragment key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          </div>
+        )}
+
         <ChecksumBlock j={j} />
 
         <div className="block">
@@ -194,6 +210,12 @@ export function DetailPanel({ job: j, state, colors, onClose }: { job: JobView; 
             <dd className="link" title={j.path || j.dir} onClick={() => api.action([j.id], "reveal")}>
               {j.path || j.dir}
             </dd>
+            {j.host && (
+              <>
+                <dt>Service</dt>
+                <dd>{j.host}</dd>
+              </>
+            )}
             <dt>Category</dt>
             <dd>{CATEGORY_LABEL[j.category]}</dd>
             <dt>Queue</dt>

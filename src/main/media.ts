@@ -1,3 +1,4 @@
+import { isCookieReadError, isSignInError } from "./errors.js";
 import { spawn } from "node:child_process";
 import { run, killTree, type Tools } from "./tools.js";
 import type { Network } from "./networks.js";
@@ -90,6 +91,24 @@ function commonArgs(tools: Tools, net: Network | null, cookiesFrom: string): str
   const js = tools.jsRuntime;
   if (js) args.push("--js-runtimes", js);
   return args;
+}
+
+/**
+ * Run with the browser's cookies; if yt-dlp can't read them (browser open, app-bound encryption…),
+ * try again without, so public videos still work. A sign-in error then still says what's wrong.
+ */
+async function withoutBrokenCookies<T>(cookiesFrom: string, fn: (cookiesFrom: string) => Promise<T>): Promise<T> {
+  try {
+    return await fn(cookiesFrom);
+  } catch (e) {
+    if (!cookiesFrom || !isCookieReadError((e as Error)?.message ?? "")) throw e;
+    try {
+      return await fn("");
+    } catch (e2) {
+      if (isSignInError((e2 as Error)?.message ?? "")) throw e; // the cookie problem is the one to fix
+      throw e2;
+    }
+  }
 }
 
 function ytdlp(tools: Tools): string {
@@ -256,8 +275,10 @@ function playlistOptions(): MediaOption[] {
 /** Ask yt-dlp what a page offers, for the quality picker. */
 export async function probeMedia(tools: Tools, url: string, net: Network | null, cookiesFrom: string, signal?: AbortSignal): Promise<MediaInfo> {
   const bin = ytdlp(tools);
-  const args = ["-J", "--flat-playlist", ...commonArgs(tools, net, cookiesFrom), "--", url];
-  const info = JSON.parse(await run(bin, args, { signal, timeoutMs: 90_000, env: tools.env })) as YtInfo;
+  const info = await withoutBrokenCookies(cookiesFrom, async (c) => {
+    const args = ["-J", "--flat-playlist", ...commonArgs(tools, net, c), "--", url];
+    return JSON.parse(await run(bin, args, { signal, timeoutMs: 90_000, env: tools.env })) as YtInfo;
+  });
   if (info.direct) throw new DirectFileError(info.url || url);
   const site = (info.webpage_url_domain ?? hostOf(url)).replace(/^(www|m)\./, "");
   if (info._type === "playlist") {
@@ -288,8 +309,10 @@ function hostOf(u: string): string {
 // ------------------------------------------------------------------ resolving for the segmented engine
 
 async function resolveOn(tools: Tools, pageUrl: string, selector: string, net: Network | null, cookiesFrom: string, signal?: AbortSignal): Promise<YtInfo> {
-  const args = ["-J", "-f", selector, ...commonArgs(tools, net, cookiesFrom), "--", pageUrl];
-  const info = JSON.parse(await run(ytdlp(tools), args, { signal, timeoutMs: 120_000, env: tools.env })) as YtInfo;
+  const info = await withoutBrokenCookies(cookiesFrom, async (c) => {
+    const args = ["-J", "-f", selector, ...commonArgs(tools, net, c), "--", pageUrl];
+    return JSON.parse(await run(ytdlp(tools), args, { signal, timeoutMs: 120_000, env: tools.env })) as YtInfo;
+  });
   if (info._type === "playlist") throw new Error("This link is a playlist — add it from the New download dialog");
   if (info.direct) throw new DirectFileError(info.url || pageUrl);
   return info;

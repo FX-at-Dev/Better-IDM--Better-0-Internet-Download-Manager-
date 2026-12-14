@@ -96,6 +96,10 @@ export interface JobView {
   history: number[]; // recent speed samples (bytes/s), one per second
   checksum?: ChecksumState;
   media?: { quality: string; label?: string; title?: string; parts: number; partIndex: number; stream?: boolean; thumbnail?: string };
+  /** duration, resolution, codecs… of an audio or video file */
+  details?: MediaDetails;
+  /** the cloud service a shared link came from ("Mega", "Google Drive"…) */
+  host?: string;
   torrent?: {
     infoHash?: string;
     peers: number;
@@ -287,9 +291,47 @@ export interface MediaInfo {
   playlist?: { count: number; entries: string[] };
 }
 
+/** What's inside an audio or video file: read with ffmpeg before and while it downloads. */
+export interface MediaDetails {
+  duration?: number; // seconds
+  width?: number;
+  height?: number;
+  fps?: number;
+  videoCodec?: string; // "H.264", "HEVC", "VP9"…
+  audioCodec?: string; // "AAC", "Opus"…
+  sampleRate?: number; // Hz
+  channels?: string; // "stereo", "5.1"
+  bitrate?: number; // whole file, kb/s
+  audioBitrate?: number; // kb/s
+  audioTracks?: number;
+  subtitles?: number;
+  /** the quality picked for a video page ("1080p60") */
+  quality?: string;
+}
+
+/** One file of a shared cloud folder (Mega, Pixeldrain…). */
+export interface CloudEntry {
+  url: string; // a link to just this file
+  name: string;
+  size: number;
+}
+
 /** What a pasted link turned out to be. */
 export type Inspection =
-  | { kind: "file"; url: string; name: string; size: number; type: string; resumable: boolean; category: Category }
+  | {
+      kind: "file";
+      url: string;
+      name: string;
+      size: number;
+      type: string;
+      resumable: boolean;
+      category: Category;
+      /** the cloud service it's shared from ("Mega", "Google Drive"…) */
+      host?: string;
+      /** Mega files arrive encrypted and are decrypted once downloaded */
+      encrypted?: boolean;
+    }
+  | { kind: "folder"; host: string; name: string; files: CloudEntry[] }
   | { kind: "media"; info: MediaInfo }
   | { kind: "torrent"; name: string }
   | { kind: "needs-ytdlp"; site: string }
@@ -331,6 +373,8 @@ export interface AddOptions {
   paused?: boolean;
   connections?: number;
   checksum?: { algo: HashAlgo; value: string };
+  /** duration, resolution… already read in the New download dialog */
+  details?: MediaDetails;
   cookie?: string;
   referer?: string;
   ua?: string;
@@ -371,6 +415,8 @@ export interface LanesApi {
   onClipboard(cb: (o: ClipboardOffer) => void): () => void;
   onFocusAdd(cb: (r: AddRequest) => void): () => void;
   inspect(url: string, headers?: { cookie?: string; referer?: string; ua?: string }): Promise<Inspection>;
+  /** Duration, resolution and codecs of an audio/video link (null when it can't be read). */
+  mediaDetails(url: string, headers?: { cookie?: string; referer?: string; ua?: string }): Promise<MediaDetails | null>;
   add(opts: AddOptions): Promise<AddResult>;
   addTorrentFile(path: string, opts?: { dir?: string; queueId?: string }): Promise<AddResult>;
   action(ids: string[], action: JobAction, arg?: string): Promise<void>;
