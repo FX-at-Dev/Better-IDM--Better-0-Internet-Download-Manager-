@@ -1,6 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import https from "node:https";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -340,4 +341,30 @@ test("queue windows, including overnight ones", () => {
   assert.equal(Manager.windowOpen(q, at("2026-11-24T06:00:00")), false);
   assert.equal(Manager.windowOpen(q, at("2026-11-24T23:30:00")), false); // Tuesday not selected
   assert.equal(Manager.windowOpen({ ...q, schedule: { ...q.schedule, enabled: false } }, at("2026-11-24T12:00:00")), true);
+});
+
+test("WeTransfer: resolve a short link and verify the saved bytes", async t => {
+  const dir = fs.mkdtempSync(path.join(tmp, "transfer-"));
+  const store = new SettingsStore(path.join(dir, "settings.json"));
+  store.update({ downloadDir: path.join(dir, "dl") });
+  const mgr = new Manager(dir, store, nets(["127.0.0.1"]), new Tools(path.join(dir, "tools")));
+  t.mock.method(globalThis, "fetch", async (input: URL | string, opts: RequestInit) => {
+    if (String(input) === "https://we.tl/t-fixture")
+      return Response.redirect("https://wetransfer.com/downloads/sample/hash");
+    if (opts.method !== "POST") return new Response("landing");
+    assert.equal(String(input), "https://wetransfer.com/api/v4/transfers/sample/download");
+    return Response.json({ direct_link: "https://download.wetransfer.com/fixture" });
+  });
+  // Route only the synthetic signed URL to the local range server.
+  t.mock.method(https, "request", (url: URL, options: http.RequestOptions, cb: (res: http.IncomingMessage) => void) => {
+    assert.equal(url.href, "https://download.wetransfer.com/fixture");
+    return http.request(base + "/ok", { ...options, agent: false }, cb);
+  });
+  const id = mgr.add({ urls: ["https://we.tl/t-fixture"] }).added[0];
+  const job = mgr.jobs.get(id)!;
+  for (let i = 0; i < 400 && !["completed", "failed"].includes(job.status); i++)
+    await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(job.status, "completed", job.error ?? "");
+  assert.equal(sha(job.path), SHA);
+  await mgr.shutdown();
 });

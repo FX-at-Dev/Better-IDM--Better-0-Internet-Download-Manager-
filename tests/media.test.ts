@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildOptions, formatSelector } from "../src/main/media.js";
+import { buildOptions, formatSelector, videoPage } from "../src/main/media.js";
 
 // A trimmed-down version of what yt-dlp -J reports for a YouTube video.
 const youtube = {
@@ -91,4 +91,15 @@ test("height selector falls back to streams and then anything", () => {
   assert.match(formatSelector("144"), /\/wv\*\+ba\/w\/b$/);
   assert.ok(!formatSelector("best").includes("wv*"));
   assert.ok(formatSelector("audio").startsWith("ba"));
+});
+
+test("Vimeo retries plain embeds on the canonical page only after HTTP refusal", async () => {
+  const embed = "https://player.vimeo.com/video/123";
+  const read = async (url: string) => {
+    if (url.startsWith(embed)) throw new Error("HTTP Error 403");
+    return url;
+  };
+  assert.equal(await videoPage(embed, read), "https://vimeo.com/123");
+  await assert.rejects(videoPage(embed + "?h=abc", read), /403/);
+  await assert.rejects(videoPage(embed, async () => { throw new Error("DRM protected"); }), /DRM/);
 });

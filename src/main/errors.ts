@@ -59,6 +59,10 @@ export function explainMediaError(msg: string, opts: { cookiesFrom?: string; sit
   }
   if (/unsupported url|no video|no media|unable to extract|no suitable/i.test(msg))
     return { kind: "not-media", message: opts.httpError || "No video or downloadable file was found at this link." };
+  if (/sign in to confirm you[’\x27]re not a bot/i.test(msg)) {
+    const action = opts.cookiesFrom ? "Sign in to the site in " + browserName(opts.cookiesFrom) + ", then retry." : "Open YouTube in your browser and complete verification. If needed, enable Use cookies from browser in Settings → Video sites.";
+    return { kind: "sign-in", message: "YouTube asked for verification on this connection. " + action };
+  }
   if (isSignInError(msg)) {
     if (opts.cookiesFrom) {
       const b = browserName(opts.cookiesFrom);

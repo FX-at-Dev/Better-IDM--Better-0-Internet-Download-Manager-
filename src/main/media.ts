@@ -84,8 +84,23 @@ interface YtInfo extends YtFormat {
   playlist_count?: number;
 }
 
-function commonArgs(tools: Tools, net: Network | null, cookiesFrom: string): string[] {
+export async function videoPage<T>(url: string, read: (page: string) => Promise<T>): Promise<T> {
+  try {
+    return await read(url);
+  } catch (error) {
+    // Only plain public embeds have a canonical URL we can reconstruct.
+    const id = /^https?:\/\/player\.vimeo\.com\/video\/(\d+)\/?$/i.exec(url)?.[1];
+    const msg = (error as Error).message;
+    if (!id || !/403|forbidden/i.test(msg) || /private|password|drm|sign in/i.test(msg)) throw error;
+    return read("https://vimeo.com/" + id);
+  }
+}
+
+function commonArgs(tools: Tools, net: Network | null, cookiesFrom: string, url: string): string[] {
   const args = ["--no-warnings", "--no-playlist"];
+  if (/(^|\.)(youtube\.com|youtu\.be|vimeo\.com)$/i.test(hostOf(url))) args.push("--check-formats");
+  const ffmpeg = tools.ffmpeg;
+  if (ffmpeg) args.push("--ffmpeg-location", ffmpeg);
   if (net?.isBound) args.push("--source-address", net.cfg.address);
   if (cookiesFrom) args.push("--cookies-from-browser", cookiesFrom);
   const js = tools.jsRuntime;
@@ -275,10 +290,10 @@ function playlistOptions(): MediaOption[] {
 /** Ask yt-dlp what a page offers, for the quality picker. */
 export async function probeMedia(tools: Tools, url: string, net: Network | null, cookiesFrom: string, signal?: AbortSignal): Promise<MediaInfo> {
   const bin = ytdlp(tools);
-  const info = await withoutBrokenCookies(cookiesFrom, async (c) => {
-    const args = ["-J", "--flat-playlist", ...commonArgs(tools, net, c), "--", url];
+  const info = await videoPage(url, page => withoutBrokenCookies(cookiesFrom, async (c) => {
+    const args = ["-J", "--flat-playlist", ...commonArgs(tools, net, c, page), "--", page];
     return JSON.parse(await run(bin, args, { signal, timeoutMs: 90_000, env: tools.env })) as YtInfo;
-  });
+  }));
   if (info.direct) throw new DirectFileError(info.url || url);
   const site = (info.webpage_url_domain ?? hostOf(url)).replace(/^(www|m)\./, "");
   if (info._type === "playlist") {
@@ -309,10 +324,10 @@ function hostOf(u: string): string {
 // ------------------------------------------------------------------ resolving for the segmented engine
 
 async function resolveOn(tools: Tools, pageUrl: string, selector: string, net: Network | null, cookiesFrom: string, signal?: AbortSignal): Promise<YtInfo> {
-  const info = await withoutBrokenCookies(cookiesFrom, async (c) => {
-    const args = ["-J", "-f", selector, ...commonArgs(tools, net, c), "--", pageUrl];
+  const info = await videoPage(pageUrl, page => withoutBrokenCookies(cookiesFrom, async (c) => {
+    const args = ["-J", "-f", selector, ...commonArgs(tools, net, c, page), "--", page];
     return JSON.parse(await run(ytdlp(tools), args, { signal, timeoutMs: 120_000, env: tools.env })) as YtInfo;
-  });
+  }));
   if (info._type === "playlist") throw new Error("This link is a playlist — add it from the New download dialog");
   if (info.direct) throw new DirectFileError(info.url || pageUrl);
   return info;
@@ -391,7 +406,7 @@ export function downloadNative(
   const args = [
     "-f",
     o.selector,
-    ...commonArgs(tools, o.net, o.cookiesFrom),
+    ...commonArgs(tools, o.net, o.cookiesFrom, o.url),
     "--newline",
     "--quiet",
     "--progress",
@@ -405,13 +420,10 @@ export function downloadNative(
     "-o",
     `${o.outBase}.%(ext)s`,
   ];
-  if (tools.ffmpeg) args.push("--ffmpeg-location", tools.ffmpeg);
   if (o.convert === "mp3") args.push("-x", "--audio-format", "mp3", "--audio-quality", "192K");
   else if (o.ext && ["mp4", "mkv", "webm"].includes(o.ext)) args.push("--merge-output-format", o.ext);
-  args.push("--", o.url);
-
-  return new Promise((resolve, reject) => {
-    const p = spawn(bin, args, { windowsHide: true, env: { ...process.env, ...tools.env } });
+  return videoPage(o.url, page => new Promise<string>((resolve, reject) => {
+    const p = spawn(bin, [...args, "--", page], { windowsHide: true, env: { ...process.env, ...tools.env } });
     const files = new Map<string, { got: number; total: number }>();
     let reported = 0;
     let final = "";
@@ -463,5 +475,5 @@ export function downloadNative(
       if (code === 0 && final) resolve(final);
       else reject(new Error(errTail || `yt-dlp exited with code ${code}`));
     });
-  });
+  }));
 }

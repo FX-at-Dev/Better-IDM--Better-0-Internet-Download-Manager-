@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       versions:
-        description: Versions to test (JSON list; "latest" = newest release)
+        description: Versions to test (JSON list; "latest" = newest release, "source" = current branch)
         default: '["latest"]'
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(github.event.inputs.versions || '["latest"]') }}
+        version: ${{ fromJSON(github.event.inputs.versions || '["source"]') }}
         arch: [arm64, x64]
         include:
           - { arch: arm64, os: macos-latest }
@@ -33,17 +33,43 @@ jobs:
       ARCH: ${{ matrix.arch }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:main
+      - name: WeTransfer share redirects and file download (local fixture)
+        id: wetransfer
+        run: node --test --test-name-pattern=WeTransfer dist/main/tests/{api,engine,wetransfer}.test.js
+      - name: Package this branch for the Mac runner
+        if: matrix.version == 'source'
+        run: |
+          npm run build:renderer
+          npm run pack:ext
+          npx electron-builder --mac dmg --"$ARCH" --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
       - name: Install from the .dmg, like a user would
         run: |
           set -e
           T="$RUNNER_TEMP"
           echo "T=$T" >> "$GITHUB_ENV"
           V="$VERSION_IN"
-          if [ "$V" = latest ]; then V=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName); V="${V#v}"; fi
+          if [ "$V" = latest ] || [ "$V" = source ]; then V=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName); V="${V#v}"; fi
           echo "V=$V" >> "$GITHUB_ENV"
-          echo "Testing Lanes $V"
-          gh release download "v$V" -R "$GITHUB_REPOSITORY" -p "Lanes-$V-mac-$ARCH.dmg" -D "$T"
-          hdiutil attach -nobrowse -quiet -mountpoint "$T/mnt" "$T/Lanes-$V-mac-$ARCH.dmg"
+          if [ "$VERSION_IN" = source ]; then
+            echo "Testing source $GITHUB_SHA"
+            cp release/Lanes-*-mac-$ARCH.dmg "$T/lanes.dmg"
+          else
+            echo "Testing Lanes $V"
+            gh release download "v$V" -R "$GITHUB_REPOSITORY" -p "Lanes-$V-mac-$ARCH.dmg" -O "$T/lanes.dmg"
+          fi
+          hdiutil attach -nobrowse -quiet -mountpoint "$T/mnt" "$T/lanes.dmg"
           mkdir -p "$T/Applications"
           cp -R "$T/mnt/Lanes.app" "$T/Applications/"
           hdiutil detach -quiet "$T/mnt"
@@ -152,36 +178,25 @@ jobs:
           done
           echo "::error::the file was not downloaded"; find "$T/dl"; exit 1
 
-      - name: Download a video (yt-dlp + ffmpeg merge)
-        id: video
-        continue-on-error: true
-        run: |
-          curl -s -X POST http://127.0.0.1:6812/api/add -H 'Content-Type: application/json' \
-            -d '{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw","media":true,"quality":"best"}'; echo
-          for i in $(seq 1 150); do
-            f=$(find "$T/dl" \( -name '*.mp4' -o -name '*.mkv' -o -name '*.webm' \) -size +100k | head -1)
-            [ -n "$f" ] && { echo "saved: $f"; "$T/home/tools/ffmpeg" -hide_banner -i "$f" 2>&1 | grep -E "Stream" || true; exit 0; }
-            sleep 2
-          done
-          echo "::warning::no video file (YouTube often blocks GitHub's machines)"; find "$T/dl"
-          grep -o '"error":"[^"]*"' "$T/home/jobs.json" 2>/dev/null || true
-          exit 1
-
       - name: Videos from other sites (ffmpeg joins video + audio)
         id: sites
         continue-on-error: true
         run: |
           # Vimeo and TED send video and audio separately, so ffmpeg has to join them; PeerTube is one file;
           # the Akamai DASH test stream is a bare manifest with separate tracks
-          sites="Vimeo|https://player.vimeo.com/video/76979871|merge
+          sites="YouTube|https://www.youtube.com/watch?v=jNQXAC9IVRw|best
+          Vimeo|https://player.vimeo.com/video/76979871|merge
           TED|https://www.ted.com/talks/ken_robinson_do_schools_kill_creativity|merge
           PeerTube|https://framatube.org/w/9c9de5e8-0a1e-484a-b099-e80766180a6d|single
           DASH stream|https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd|merge"
           : > "$T/sites.txt"
           while IFS='|' read -r name url want; do
             name=$(echo "$name" | xargs)
+            quality=360
+            if [ "$name" = YouTube ]; then quality=best; fi
             id=$(curl -s -X POST http://127.0.0.1:6812/api/add -H 'Content-Type: application/json' \
-              -d "{\"url\":\"$url\",\"media\":true,\"quality\":\"360\"}" | jq -r '.added[0] // empty')
+              -d "{\"url\":\"$url\",\"media\":true,\"quality\":\"$quality\"}" | jq -r '.added[0] // empty')
+            if [ -z "$id" ]; then echo "::error::$name was not queued"; exit 1; fi
             echo "$name|$id|$want" >> "$T/sites.txt"
           done <<< "$sites"
           cat "$T/sites.txt"
@@ -213,6 +228,15 @@ jobs:
               [ "$want" = merge ] && merged=$((merged+1))
             elif [ "$st" = completed ]; then res="⚠️ finished, but streams: ${streams:-none}"
             else res="❌ ${st:-not added} ${err}"; fi
+            if [ "$streams" != "Audio Video" ]; then
+              echo "::warning::$name $res"
+              if [ "$name" = YouTube ] || [ "$name" = Vimeo ]; then
+                url=$(job "$id" .url)
+                # Public fixtures only. Print extractor diagnostics without signed media URLs.
+                perl -e 'alarm shift; exec @ARGV' 60 "$T/home/tools/yt-dlp" --simulate --no-playlist --check-formats --js-runtimes node --ffmpeg-location "$T/home/tools/ffmpeg" -- "$url" 2>&1 |
+                  grep -E '^(WARNING|ERROR)' | sed -E 's@https?://[^ ]+@[url]@g' | head -12 || true
+              fi
+            fi
             echo "| $name | $res | ${streams:-—} | ${size:-—} |" >> "$T/sites.md"
           done < "$T/sites.txt"
           cat "$T/sites.md"
@@ -255,14 +279,14 @@ jobs:
         run: |
           r() { case "$1" in success) echo "✅";; failure) echo "❌";; *) echo "—";; esac; }
           {
-            echo "### Lanes $V, macOS $ARCH ($(sw_vers -productVersion))"
+            echo "### Lanes $VERSION_IN ($GITHUB_SHA), macOS $ARCH ($(sw_vers -productVersion))"
             echo "| Check | Result |"
             echo "|---|---|"
             echo "| ⌘N adds a link; setup page shows ⌘ (⌘F: see screenshot) | $(r '${{ steps.keys.outcome }}') |"
             echo "| yt-dlp + ffmpeg install themselves and run | $(r '${{ steps.tools.outcome }}') |"
             echo "| Download a file | $(r '${{ steps.file.outcome }}') |"
-            echo "| Download a YouTube video (merge with ffmpeg) | $(r '${{ steps.video.outcome }}') |"
-            echo "| Videos from other sites, joined by ffmpeg (table below) | $(r '${{ steps.sites.outcome }}') |"
+            echo "| WeTransfer local transfer and redirects | $(r '${{ steps.wetransfer.outcome }}') |"
+            echo "| At least one successful video merge (see individual sites below) | $(r '${{ steps.sites.outcome }}') |"
             echo "| Extension folder opens in Finder | $(r '${{ steps.finder.outcome }}') |"
             echo "| Quits without an error | $(r '${{ steps.quit.outcome }}') |"
           } >> "$GITHUB_STEP_SUMMARY"
