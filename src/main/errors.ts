@@ -57,9 +57,11 @@ export function explainMediaError(msg: string, opts: { cookiesFrom?: string; sit
       message: `Lanes couldn't read ${b}'s cookies. Close ${b} completely and try again, or pick another browser in Settings → Video sites.`,
     };
   }
+  if (/\[vimeo[^\]]*\]/i.test(msg) && /403|forbidden/i.test(msg))
+    return { kind: "other", message: "Vimeo refused this request (403). Open the video page to check access, then retry. Vimeo may restrict this network." };
   if (/unsupported url|no video|no media|unable to extract|no suitable/i.test(msg))
     return { kind: "not-media", message: opts.httpError || "No video or downloadable file was found at this link." };
-  if (/sign in to confirm you[’\x27]re not a bot/i.test(msg)) {
+  if (/\[youtube[^\]]*\]/i.test(msg) && /sign in to confirm you[’']re not a bot/i.test(msg)) {
     const action = opts.cookiesFrom ? "Sign in to the site in " + browserName(opts.cookiesFrom) + ", then retry." : "Open YouTube in your browser and complete verification. If needed, enable Use cookies from browser in Settings → Video sites.";
     return { kind: "sign-in", message: "YouTube asked for verification on this connection. " + action };
   }

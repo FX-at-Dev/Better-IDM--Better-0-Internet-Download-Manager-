@@ -84,7 +84,11 @@ export function DetailPanel({ job: j, state, colors, onClose }: { job: JobView; 
               {j.status === "failed" ? "Retry" : "Resume"}
             </Btn>
           )}
-          {j.status === "failed" && j.kind === "http" ? (
+          {j.status === "failed" && j.kind === "media" && /^https?:/i.test(j.url) ? (
+            <Btn icon="globe" small onClick={() => window.open(j.url, "_blank", "noopener,noreferrer")}>
+              Open video page
+            </Btn>
+          ) : j.status === "failed" && j.kind === "http" ? (
             <Btn
               icon="globe"
               small

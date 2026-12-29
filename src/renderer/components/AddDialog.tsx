@@ -371,7 +371,11 @@ export function AddDialog({
             <span>Don't start yet</span>
           </label>
           <div className="grow" />
-          {inBrowser && (
+          {inBrowser && r?.kind === "error" && r.videoPage ? (
+            <Btn icon="globe" onClick={() => window.open(single!, "_blank", "noopener,noreferrer")}>
+              Open video page
+            </Btn>
+          ) : inBrowser && (
             <Btn
               icon="globe"
               title="Let the browser download this file instead of Lanes"

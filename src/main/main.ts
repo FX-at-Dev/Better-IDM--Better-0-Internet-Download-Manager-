@@ -543,7 +543,7 @@ async function inspect(url: string, h: { cookie?: string; referer?: string; ua?:
       return { kind: "file", url: e.url, name, size: -1, type: "", resumable: false, category: categoryOf(name) };
     }
     const why = explainMediaError((e as Error).message || "", { cookiesFrom: store.settings.cookiesFromBrowser, site: siteName(url), httpError });
-    return { kind: "error", message: why.message, canDownloadAnyway: why.kind !== "sign-in" && why.kind !== "cookies" };
+    return { kind: "error", message: why.message, videoPage: isMediaSite(url), canDownloadAnyway: !isMediaSite(url) && why.kind !== "sign-in" && why.kind !== "cookies" };
   }
 }
 

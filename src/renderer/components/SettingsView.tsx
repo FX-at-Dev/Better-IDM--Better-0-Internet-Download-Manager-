@@ -342,6 +342,7 @@ export function SettingsView({ state, toast }: { state: AppState; toast: (m: str
               { value: "chrome", label: "Chrome" },
               { value: "firefox", label: "Firefox" },
               { value: "brave", label: "Brave" },
+              ...(state.platform === "darwin" ? [{ value: "safari", label: "Safari" }] : []),
             ]}
           />
         </Row>

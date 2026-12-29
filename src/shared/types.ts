@@ -335,7 +335,7 @@ export type Inspection =
   | { kind: "media"; info: MediaInfo }
   | { kind: "torrent"; name: string }
   | { kind: "needs-ytdlp"; site: string }
-  | { kind: "error"; message: string; canDownloadAnyway?: boolean };
+  | { kind: "error"; message: string; videoPage?: boolean; canDownloadAnyway?: boolean };
 
 /** The choice made in the quality picker, carried into the job. */
 export interface MediaChoice {

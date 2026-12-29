@@ -41,3 +41,11 @@ test("pages without a video and other errors", () => {
   assert.equal(friendlyError("ERROR: [vimeo] 123: This video is DRM protected"), "This video is DRM protected");
   assert.match(friendlyError("HTTP Error 404: Not Found"), /404/);
 });
+
+test("verification and Vimeo network refusals are distinct from private videos", () => {
+  const bot = explainMediaError("[youtube] id: Sign in to confirm you’re not a bot.");
+  assert.match(bot.message, /verification/);
+  const denied = explainMediaError("[vimeo] id: Got HTTP Error 403 when using impersonate target");
+  assert.match(denied.message, /Vimeo refused/);
+  assert.doesNotMatch(denied.message, /private/);
+});

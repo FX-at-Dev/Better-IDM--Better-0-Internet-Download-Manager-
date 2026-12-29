@@ -92,7 +92,13 @@ export async function videoPage<T>(url: string, read: (page: string) => Promise<
     const id = /^https?:\/\/player\.vimeo\.com\/video\/(\d+)\/?$/i.exec(url)?.[1];
     const msg = (error as Error).message;
     if (!id || !/403|forbidden/i.test(msg) || /private|password|drm|sign in/i.test(msg)) throw error;
-    return read("https://vimeo.com/" + id);
+    try {
+      return await read("https://vimeo.com/" + id);
+    } catch (fallback) {
+      // A public page can require login even when the embed is freely viewable.
+      if (isSignInError((fallback as Error).message)) throw error;
+      throw fallback;
+    }
   }
 }
 
