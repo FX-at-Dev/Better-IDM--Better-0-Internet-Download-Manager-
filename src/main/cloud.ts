@@ -9,6 +9,7 @@ import http from "node:http";
 import https from "node:https";
 import { pipeline } from "node:stream/promises";
 import { defaultUserAgent } from "./http.js";
+import { isTransferShare, transferLink } from "./wetransfer.js";
 import { readMediaDetails } from "./mediainfo.js";
 import type { CloudEntry, MediaDetails } from "../shared/types.js";
 
@@ -48,7 +49,9 @@ const HOSTS: [RegExp, string][] = [
 export function cloudHost(url: string): string | null {
   let host = "";
   try {
-    host = new URL(url).hostname;
+    const parsed = new URL(url);
+    if (isTransferShare(parsed)) return "WeTransfer";
+    host = parsed.hostname;
   } catch {
     return null;
   }
@@ -59,6 +62,16 @@ export function cloudHost(url: string): string | null {
 
 export async function resolveCloud(url: string, opts: Opts = {}): Promise<CloudFile | CloudFolder> {
   switch (cloudHost(url)) {
+    case "WeTransfer": {
+      const ua = defaultUserAgent();
+      try {
+        const direct = await transferLink(url, ua, signalFor(opts));
+        return { host: "WeTransfer", url: direct, size: -1, headers: { "User-Agent": ua } };
+      } catch (err) {
+        if (opts.signal?.aborted) throw err;
+        throw new CloudError((err as Error).message);
+      }
+    }
     case "Mega":
       return resolveMega(url, opts);
     case "Google Drive":

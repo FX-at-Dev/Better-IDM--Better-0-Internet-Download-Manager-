@@ -142,3 +142,26 @@ test("Download in browser: the extension collects the hand-off, and Lanes won't 
   await new Promise((r) => setTimeout(r, 300));
   assert.deepEqual(opened, ["https://example.com/b.zip"]);
 });
+
+test("WeTransfer browser takeover keeps inaccessible transfers in the browser", async () => {
+  const cdn = http.createServer((request, res) => {
+    if (request.url === "/denied") res.writeHead(403);
+    else res.writeHead(200, { "Content-Type": request.url === "/login" ? "text/html" : "application/zip" });
+    res.end("test");
+  });
+  await new Promise<void>(resolve => cdn.listen(0, "127.0.0.1", resolve));
+  try {
+    const addr = cdn.address();
+    assert.ok(addr && typeof addr === "object");
+    const before = calls.ask + calls.add;
+    for (const route of ["denied", "login", "file"]) {
+      const url = "http://127.0.0.1:" + addr.port + "/" + route;
+      const r = await req("POST", "/api/add", { "Content-Type": "application/json", Origin: "chrome-extension://abc" },
+        JSON.stringify({ url, originalUrl: url, referer: "https://wetransfer.com/" }));
+      assert.equal(r.status, route === "file" ? 200 : 409);
+    }
+    assert.equal(calls.ask + calls.add, before + 1);
+  } finally {
+    cdn.close();
+  }
+});

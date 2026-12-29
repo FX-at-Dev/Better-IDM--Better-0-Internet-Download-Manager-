@@ -554,7 +554,7 @@ async function inspectCloud(url: string, host: string, headers: Record<string, s
     const c = await resolveCloud(url, { headers, signal });
     if (isFolder(c)) return { kind: "folder", host: c.host, name: c.name, files: c.files };
     // ask the file's server too: it knows whether it can resume, and the size / name when the service didn't say
-    const p = await probe(c.url, { headers: { ...headers, ...c.headers }, signal }).catch(() => null);
+    const p = await probe(c.url, { headers: host === "WeTransfer" ? c.headers : { ...headers, ...c.headers }, signal }).catch(() => null);
     if (p && /text\/html/i.test(p.contentType ?? "") && !c.mega)
       return { kind: "error", message: `${host} sent a web page instead of the file. The link may need a sign-in, or the file was removed.` };
     const name = c.name || pickFilename({ disposition: p?.disposition, url: p?.finalUrl ?? c.url, contentType: p?.contentType });

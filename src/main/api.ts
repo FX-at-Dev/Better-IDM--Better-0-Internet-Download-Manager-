@@ -1,5 +1,7 @@
 import http from "node:http";
 import crypto from "node:crypto";
+import { fromWeTransfer, isTransferShare } from "./wetransfer.js";
+import { probe } from "./http.js";
 import type { AddOptions, AddRequest, AddResult, Settings } from "../shared/types.js";
 import { browserFromUA, welcomePage, type StoreLinks } from "./welcome.js";
 
@@ -125,7 +127,7 @@ export function startApi(deps: ApiDeps, port: number): Promise<http.Server> {
         req.destroy();
       } else chunks.push(c);
     });
-    req.on("end", () => {
+    req.on("end", async () => {
       if (size > MAX_BODY) return;
       let body: any;
       try {
@@ -148,6 +150,26 @@ export function startApi(deps: ApiDeps, port: number): Promise<http.Server> {
           ua: typeof body.ua === "string" ? body.ua : undefined,
           source: "extension" as const,
         };
+        // A browser's signed download may only work in its original session.
+        // Decline takeover before the extension cancels that working download.
+        if (clean.length === 1 && body.originalUrl && !common.media &&
+            [clean[0], body.originalUrl, common.referer].some(fromWeTransfer)) {
+          const headers: Record<string, string> = {};
+          if (common.cookie) headers.Cookie = common.cookie;
+          if (common.referer) headers.Referer = common.referer;
+          if (common.ua) headers["User-Agent"] = common.ua;
+          try {
+            const target = new URL(clean[0]);
+            if (!isTransferShare(target)) {
+              const p = await probe(target.href, { headers, signal: AbortSignal.timeout(4000) });
+              if (p.size === 0 || /text\/html|application\/(xhtml|json)/i.test(p.contentType ?? ""))
+                return send(409, { passthrough: true });
+            }
+          } catch {
+            return send(409, { passthrough: true });
+          }
+          if (res.destroyed) return;
+        }
         // Caught downloads open the same New download window as a pasted link (file name, size, folder,
         // queue — or the quality picker for videos), unless "Show the download window" is switched off.
         const quality = typeof body.quality === "string" ? body.quality : undefined;

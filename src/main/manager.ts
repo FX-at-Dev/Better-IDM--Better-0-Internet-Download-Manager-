@@ -469,7 +469,7 @@ export class Manager {
       job.host = cloud.host;
     }
     const url = cloud?.url ?? job.url;
-    const headers = cloud ? { ...job.headers, ...cloud.headers } : job.headers;
+    const headers = cloud?.host === "WeTransfer" ? cloud.headers : cloud ? { ...job.headers, ...cloud.headers } : job.headers;
     const p = await this.probeAny(url, usable, headers, signal);
     if (cloud && !cloud.mega && /text\/html/i.test(p.contentType ?? "")) throw new CloudError(`${cloud.host} sent a web page instead of the file. The link may need a sign-in, or the file was removed.`);
     if (cloud && cloud.size >= 0) p.size = cloud.size;
